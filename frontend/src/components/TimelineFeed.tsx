@@ -79,15 +79,36 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
     }
   };
 
+  // Helper: check Tier 1 / Tier 2 across all 3 modes (with betsMap fallback for golden_baseline)
+  const checkTier1 = (r: HitFocusedPrediction | RacePrediction): boolean => {
+    if (isGogoLampActive(r)) return true;
+    if (mode === 'golden_baseline' && (r.status.includes('go') || r.hit_status === 'hit' || r.hit_status === 'miss')) {
+      const b = betsMap[r.race_id];
+      if (b && b.length === 2) return true;
+      if (r.bets_count === 2) return true;
+    }
+    return false;
+  };
+
+  const checkTier2 = (r: HitFocusedPrediction | RacePrediction): boolean => {
+    if (checkTier1(r)) return false;
+    if (isChanceLampActive(r)) return true;
+    if (mode === 'golden_baseline' && (r.status.includes('go') || r.hit_status === 'hit' || r.hit_status === 'miss')) {
+      const b = betsMap[r.race_id];
+      if (b && b.length === 1 && b[0].odds <= 15.0) return true;
+    }
+    return false;
+  };
+
   // Filter & Sort
   const processedRaces = useMemo(() => {
     let list = [...races];
 
     // Filter
     if (filterType === 'gogo') {
-      list = list.filter((r) => isGogoLampActive(r));
+      list = list.filter((r) => checkTier1(r));
     } else if (filterType === 'chance') {
-      list = list.filter((r) => isGogoLampActive(r) || isChanceLampActive(r));
+      list = list.filter((r) => checkTier1(r) || checkTier2(r));
     } else if (filterType === 'invested') {
       list = list.filter((r) => r.status.includes('go') || r.hit_status === 'hit' || r.hit_status === 'miss');
     } else if (filterType === 'unresolved') {
@@ -106,7 +127,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
     });
 
     return list;
-  }, [races, sortType, filterType]);
+  }, [races, sortType, filterType, betsMap, mode]);
 
   return (
     <div className="space-y-4">
@@ -155,6 +176,11 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                   { id: 'gogo', label: '🔥 激熱万舟 (回収443%)', activeClass: 'bg-rose-600 text-white font-bold shadow-sm' },
                   { id: 'chance', label: '💣 万舟好機以上 (回収243%)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
                 ]
+              : mode === 'golden_baseline'
+              ? [
+                  { id: 'gogo', label: '👑 Tier 1 (2点厳選・回収129%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
+                  { id: 'chance', label: '⭐ Tier 2以上 (15倍以下・回収134%)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
+                ]
               : [
                   { id: 'gogo', label: '🎰 GOGO! (回収110%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
                   { id: 'chance', label: '⭐ CHANCE以上 (回収100%超)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
@@ -199,8 +225,8 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
       {/* Timeline Cards Feed */}
       <div className="space-y-3.5">
         {processedRaces.map((race) => {
-          const isGogo = isGogoLampActive(race);
-          const isChance = isChanceLampActive(race);
+          const isGogo = checkTier1(race);
+          const isChance = checkTier2(race);
           const isResolved = race.is_resolved;
           const hitStatus = race.hit_status;
           const isHit = hitStatus === 'hit';
@@ -262,7 +288,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                   </span>
                 </div>
 
-                {/* Right: GOGO / CHANCE Badge / Hit Result Badge */}
+                {/* Right: GOGO / CHANCE / Tier Badge / Hit Result Badge */}
                 <div className="flex items-center space-x-2">
                   {isGogo ? (
                     <span className={`px-2.5 py-1 rounded-full text-[11px] font-black italic text-white border shadow-[0_0_10px_rgba(236,72,153,0.7)] animate-pulse flex items-center gap-1 ${
@@ -270,18 +296,42 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                         ? 'bg-gradient-to-r from-rose-600 to-orange-600 border-rose-400/60'
                         : 'bg-gradient-to-r from-pink-600 to-purple-600 border-pink-400/60'
                     }`}>
-                      <span>{mode === 'manshu_sniper' ? '🔥 激熱万舟!' : '🎰 GOGO!'}</span>
+                      <span>
+                        {mode === 'manshu_sniper'
+                          ? '🔥 激熱万舟!'
+                          : mode === 'golden_baseline'
+                          ? '👑 Tier 1'
+                          : '🎰 GOGO!'}
+                      </span>
                       <span className="not-italic text-[10px] text-amber-200 font-bold hidden sm:inline">
-                        {mode === 'manshu_sniper' ? 'Tier1 (回収443%)' : '超激アツ (回収110%)'}
+                        {mode === 'manshu_sniper'
+                          ? 'Tier1 (回収443%)'
+                          : mode === 'golden_baseline'
+                          ? '2点厳選 (回収129%)'
+                          : '超激アツ (回収110%)'}
                       </span>
                     </span>
                   ) : isChance ? (
                     <span className="px-2.5 py-1 rounded-full text-[11px] font-black italic bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 border border-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.6)] animate-pulse flex items-center gap-1">
                       <Star className="w-3 h-3 fill-slate-950 text-slate-950" />
-                      <span>{mode === 'manshu_sniper' ? '💣 万舟好機' : 'CHANCE'}</span>
-                      <span className="not-italic text-[10px] text-slate-950 font-bold hidden sm:inline">
-                        {mode === 'manshu_sniper' ? 'Tier2 (回収243%)' : '好機 (回収101%)'}
+                      <span>
+                        {mode === 'manshu_sniper'
+                          ? '💣 万舟好機'
+                          : mode === 'golden_baseline'
+                          ? '⭐ Tier 2'
+                          : 'CHANCE'}
                       </span>
+                      <span className="not-italic text-[10px] text-slate-950 font-bold hidden sm:inline">
+                        {mode === 'manshu_sniper'
+                          ? 'Tier2 (回収243%)'
+                          : mode === 'golden_baseline'
+                          ? '15倍以下1点 (回収148%)'
+                          : '好機 (回収101%)'}
+                      </span>
+                    </span>
+                  ) : mode === 'golden_baseline' && (race.status.includes('go') || isHit || isMiss) ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-950 text-blue-300 border border-blue-500/40 font-mono">
+                      🎯 Tier 3 (15倍超1点)
                     </span>
                   ) : null}
 

@@ -1104,16 +1104,32 @@ def send_discord_notification(
         table_lines.append(f"{combo:^7} | {amt:>6,d}円 | {o:>5.1f}倍 | {ev:>5.2f} | {est_ret:>7,d}円")
     table_lines.append("```")
     bets_formatted_table = "\n".join(table_lines)
-    
-    title_text = f"🚀 【投資GOサイン】{venue_name} {race_no}R（締切 {deadline_str} / 発走5分前）"
+
+    min_bet_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if bets else 999.0
+    is_tier1 = (len(bets) == 2)
+    is_tier2 = (len(bets) == 1 and min_bet_odds <= 15.0)
+    if is_tier1:
+        tier_prefix = "👑 【Tier 1: 2点厳選スナイプ】"
+        tier_note = "🔥 **実弾推奨 Tier 1 (直近1ヶ月実績: 的中率20.0% / 回収率129.0%)**"
+        embed_color = 0xFFD700  # ゴールド
+    elif is_tier2:
+        tier_prefix = "⭐ 【Tier 2: 中穴15倍以下1点】"
+        tier_note = "✨ **実弾推奨 Tier 2 (直近1ヶ月実績: 的中率15.4% / 回収率147.7%)**"
+        embed_color = 0x00E676  # エメラルドグリーン
+    else:
+        tier_prefix = "🎯 【Tier 3: 高配当1点狙い】"
+        tier_note = "ℹ️ **Tier 3: 15倍超の高配当1点スナイプ (ハイリスク・高配当待ち)**"
+        embed_color = 0x2979FF  # ブルー
+
+    title_text = f"{tier_prefix} {venue_name} {race_no}R（締切 {deadline_str} / 発走5分前）"
     
     embed = {
         "title": title_text,
         "description": (
-            "**全関門突破！** 水面適格 × Gatekeeper通過 × EV残差エッジ検知\n"
-            "Markowitz / SLSQP 最適化に基づく推奨ポートフォリオ資金配分です。"
+            f"{tier_note}\n"
+            "水面適格 × Gatekeeper通過 × EV残差エッジ検知（SLSQPポートフォリオ最適化）"
         ),
-        "color": 0x00E676,  # エメラルドグリーン
+        "color": embed_color,
         "fields": [
             {
                 "name": "🛡️ Gatekeeper 信頼度",
@@ -2099,14 +2115,23 @@ def evaluate_race(
         logger.warning(f"万舟スナイパーデータの保存・通知エラー: {e}")
 
     # 12. Supabase DB保存 & Discord通知 (黄金ベースライン)
-    # 本番用の race_predictions テーブルへ全評価レースの推論結果・判定ステータスを保存（INSERT/UPSERT）
+    # 本番用の race_predictions テーブルへ全評価レースの推論結果・判定ステータス・Tier判定を保存（INSERT/UPSERT）
+    golden_total_bet = sum(bets.values()) if is_investment_go else 0
+    golden_bets_count = len(bets) if is_investment_go else 0
+    golden_min_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if (is_investment_go and bets) else 999.0
+    is_golden_tier1 = bool(is_investment_go and golden_bets_count == 2)
+    is_golden_tier2 = bool(is_investment_go and golden_bets_count == 1 and golden_min_odds <= 15.0)
     try:
         db_manager.save_race_prediction(
             race_id=race_id, race_date=date_str, venue_code=venue_code,
             venue_name=venue_name, race_no=race_no, deadline_time=deadline_str,
             top_boat=top_boat, max_p1=max_p1, prob_gap=prob_gap, gatekeeper_passed=gatekeeper_passed,
             cluster_id=cluster_id, cluster_name=cluster_name, status=status,
-            source="auto"
+            source="auto",
+            total_bet=golden_total_bet,
+            bets_count=golden_bets_count,
+            is_gogo_lamp=is_golden_tier1,
+            is_chance_lamp=is_golden_tier2
         )
     except Exception as e:
         logger.error(f"Supabaseへの推論結果保存エラー: {e}")

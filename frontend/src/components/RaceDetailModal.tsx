@@ -50,8 +50,13 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
     ? (typeof race.profit === 'number' ? race.profit : (isResolved ? (isHit ? payout - totalBet : -totalBet) : 0))
     : 0;
 
-  const isGogo = isGogoLampActive(race);
-  const isChance = isChanceLampActive(race);
+  const isGogo =
+    isGogoLampActive(race) ||
+    (mode === 'golden_baseline' && isInvested && (bets.length === 2 || race.bets_count === 2));
+  const isChance =
+    !isGogo &&
+    (isChanceLampActive(race) ||
+      (mode === 'golden_baseline' && isInvested && bets.length === 1 && bets[0].odds <= 15.0));
   const minReturn = (race as HitFocusedPrediction).min_return || (bets.length > 0 ? Math.min(...bets.map(b => b.expected_return || Math.round(b.bet_amount * b.odds))) : 0);
 
   return (
@@ -75,12 +80,24 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                 </span>
                 {isGogo ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-black italic bg-gradient-to-r from-pink-600 to-purple-600 text-white border border-pink-400 shadow-[0_0_8px_rgba(236,72,153,0.8)] animate-pulse">
-                    {mode === 'manshu_sniper' ? '🔥 激熱万舟 (回収443%)' : '🎰 GOGO! (110%)'}
+                    {mode === 'manshu_sniper'
+                      ? '🔥 激熱万舟 (回収443%)'
+                      : mode === 'golden_baseline'
+                      ? '👑 Tier 1 (2点厳選・回収129%)'
+                      : '🎰 GOGO! (110%)'}
                   </span>
                 ) : isChance ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse flex items-center gap-0.5">
                     <Star className="w-2.5 h-2.5 fill-slate-950 text-slate-950" />
-                    {mode === 'manshu_sniper' ? '💣 万舟好機 (回収243%)' : 'CHANCE (101%)'}
+                    {mode === 'manshu_sniper'
+                      ? '💣 万舟好機 (回収243%)'
+                      : mode === 'golden_baseline'
+                      ? '⭐ Tier 2 (15倍以下・回収148%)'
+                      : 'CHANCE (101%)'}
+                  </span>
+                ) : mode === 'golden_baseline' && isInvested ? (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-950 text-blue-300 border border-blue-500/40 font-mono">
+                    🎯 Tier 3 (15倍超1点)
                   </span>
                 ) : null}
               </div>
@@ -185,21 +202,29 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
               </div>
             </div>
             <div className="border-x border-slate-800 flex flex-col items-center justify-center">
-              <div className="text-slate-500 text-[10px]">ランプ判定</div>
+              <div className="text-slate-500 text-[10px]">Tier / ランプ判定</div>
               {isGogo ? (
                 <div className="mt-0.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-pink-950 to-purple-950 border border-pink-500 text-pink-300 font-black italic text-[11px] tracking-tight shadow-[0_0_8px_rgba(236,72,153,0.8)] animate-pulse flex items-center gap-1">
-                  <span>🎰 GOGO!</span>
-                  <span className="text-[9px] not-italic text-amber-300 font-mono">期待回収110%超</span>
+                  <span>{mode === 'manshu_sniper' ? '🔥 Tier 1' : mode === 'golden_baseline' ? '👑 Tier 1' : '🎰 GOGO!'}</span>
+                  <span className="text-[9px] not-italic text-amber-300 font-mono">
+                    {mode === 'manshu_sniper' ? '回収443%' : mode === 'golden_baseline' ? '2点厳選(回収129%)' : '期待回収110%超'}
+                  </span>
                 </div>
               ) : isChance ? (
                 <div className="mt-0.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-950 to-orange-950 border border-amber-400 text-amber-300 font-black italic text-[11px] tracking-tight shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse flex items-center gap-1">
                   <Star className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
-                  <span>CHANCE</span>
-                  <span className="text-[9px] not-italic text-amber-200 font-mono">期待回収101%超</span>
+                  <span>{mode === 'manshu_sniper' ? '💣 Tier 2' : mode === 'golden_baseline' ? '⭐ Tier 2' : 'CHANCE'}</span>
+                  <span className="text-[9px] not-italic text-amber-200 font-mono">
+                    {mode === 'manshu_sniper' ? '回収243%' : mode === 'golden_baseline' ? '15倍以下(回収148%)' : '期待回収101%超'}
+                  </span>
+                </div>
+              ) : mode === 'golden_baseline' && isInvested ? (
+                <div className="text-xs font-mono text-blue-300 mt-0.5 font-bold">
+                  🎯 Tier 3 (15倍超1点)
                 </div>
               ) : (
                 <div className="text-xs font-mono text-slate-400 mt-0.5 font-medium">
-                  的中率重視 (通常)
+                  {mode === 'hit_focused' ? '的中率重視 (通常)' : '見送り (Pass)'}
                 </div>
               )}
             </div>

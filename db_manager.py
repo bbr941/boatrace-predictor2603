@@ -203,7 +203,15 @@ def init_database() -> bool:
                 "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS payout INT DEFAULT 0;",
                 "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS profit INT DEFAULT 0;",
                 "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS is_resolved BOOLEAN DEFAULT FALSE;",
-                "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS hit_status VARCHAR(20);"
+                "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS hit_status VARCHAR(20);",
+                "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS total_bet INT DEFAULT 0;",
+                "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS bets_count INT DEFAULT 0;",
+                "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS is_gogo_lamp BOOLEAN DEFAULT FALSE;",
+                "ALTER TABLE race_predictions ADD COLUMN IF NOT EXISTS is_chance_lamp BOOLEAN DEFAULT FALSE;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN IF NOT EXISTS total_bet INT DEFAULT 0;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN IF NOT EXISTS bets_count INT DEFAULT 0;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN IF NOT EXISTS is_gogo_lamp BOOLEAN DEFAULT FALSE;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN IF NOT EXISTS is_chance_lamp BOOLEAN DEFAULT FALSE;"
             ]:
                 try: cur.execute(col_ddl)
                 except Exception: pass
@@ -497,7 +505,15 @@ def init_database() -> bool:
                 "ALTER TABLE race_predictions ADD COLUMN payout INTEGER DEFAULT 0;",
                 "ALTER TABLE race_predictions ADD COLUMN profit INTEGER DEFAULT 0;",
                 "ALTER TABLE race_predictions ADD COLUMN is_resolved INTEGER DEFAULT 0;",
-                "ALTER TABLE race_predictions ADD COLUMN hit_status TEXT;"
+                "ALTER TABLE race_predictions ADD COLUMN hit_status TEXT;",
+                "ALTER TABLE race_predictions ADD COLUMN total_bet INTEGER DEFAULT 0;",
+                "ALTER TABLE race_predictions ADD COLUMN bets_count INTEGER DEFAULT 0;",
+                "ALTER TABLE race_predictions ADD COLUMN is_gogo_lamp INTEGER DEFAULT 0;",
+                "ALTER TABLE race_predictions ADD COLUMN is_chance_lamp INTEGER DEFAULT 0;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN total_bet INTEGER DEFAULT 0;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN bets_count INTEGER DEFAULT 0;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN is_gogo_lamp INTEGER DEFAULT 0;",
+                "ALTER TABLE manual_race_predictions ADD COLUMN is_chance_lamp INTEGER DEFAULT 0;"
             ]:
                 try: cur.execute(col_ddl)
                 except Exception: pass
@@ -759,11 +775,17 @@ def save_race_prediction(
     cluster_name: Optional[str],
     status: str,
     source: str = 'auto',
-    table_name: str = 'race_predictions'
+    table_name: str = 'race_predictions',
+    total_bet: int = 0,
+    bets_count: int = 0,
+    is_gogo_lamp: bool = False,
+    is_chance_lamp: bool = False
 ) -> bool:
     """
     推論結果・Gatekeeper 判定結果を保存 (UPSERT)
     table_name: 'race_predictions' または 'manual_race_predictions'
+    is_gogo_lamp: 黄金ベースライン Tier 1 (👑 厳選2点スナイプ: bets_count == 2)
+    is_chance_lamp: 黄金ベースライン Tier 2 (⭐ 中穴18倍以下スナイプ: min_odds <= 18.0 かつ Tier 1 以外)
     """
     target_table = 'manual_race_predictions' if table_name == 'manual_race_predictions' else 'race_predictions'
 
@@ -776,8 +798,9 @@ def save_race_prediction(
             INSERT INTO {target_table} (
                 race_id, race_date, venue_code, venue_name, race_no,
                 deadline_time, top_boat, max_p1, prob_gap, gatekeeper_passed,
-                cluster_id, cluster_name, status, source
-            ) VALUES ({', '.join([ph]*14)})
+                cluster_id, cluster_name, status, source,
+                total_bet, bets_count, is_gogo_lamp, is_chance_lamp
+            ) VALUES ({', '.join([ph]*18)})
             ON CONFLICT (race_id) DO UPDATE SET
                 top_boat = EXCLUDED.top_boat,
                 max_p1 = EXCLUDED.max_p1,
@@ -787,6 +810,10 @@ def save_race_prediction(
                 cluster_name = EXCLUDED.cluster_name,
                 status = EXCLUDED.status,
                 source = EXCLUDED.source,
+                total_bet = EXCLUDED.total_bet,
+                bets_count = EXCLUDED.bets_count,
+                is_gogo_lamp = EXCLUDED.is_gogo_lamp,
+                is_chance_lamp = EXCLUDED.is_chance_lamp,
                 created_at = CURRENT_TIMESTAMP;
             """
         else:
@@ -794,8 +821,9 @@ def save_race_prediction(
             INSERT INTO {target_table} (
                 race_id, race_date, venue_code, venue_name, race_no,
                 deadline_time, top_boat, max_p1, prob_gap, gatekeeper_passed,
-                cluster_id, cluster_name, status, source
-            ) VALUES ({', '.join([ph]*14)})
+                cluster_id, cluster_name, status, source,
+                total_bet, bets_count, is_gogo_lamp, is_chance_lamp
+            ) VALUES ({', '.join([ph]*18)})
             ON CONFLICT(race_id) DO UPDATE SET
                 top_boat = excluded.top_boat,
                 max_p1 = excluded.max_p1,
@@ -805,13 +833,18 @@ def save_race_prediction(
                 cluster_name = excluded.cluster_name,
                 status = excluded.status,
                 source = excluded.source,
+                total_bet = excluded.total_bet,
+                bets_count = excluded.bets_count,
+                is_gogo_lamp = excluded.is_gogo_lamp,
+                is_chance_lamp = excluded.is_chance_lamp,
                 created_at = CURRENT_TIMESTAMP;
             """
             
         params = (
             race_id, race_date, venue_code, venue_name, race_no,
             deadline_time, top_boat, max_p1, prob_gap, gatekeeper_passed,
-            cluster_id, cluster_name, status, source
+            cluster_id, cluster_name, status, source,
+            int(total_bet), int(bets_count), bool(is_gogo_lamp), bool(is_chance_lamp)
         )
         cur.execute(query, params)
         logger.debug(f"Saved prediction for {race_id} into {target_table} (status: {status}, source: {source})")

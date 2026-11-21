@@ -75,6 +75,8 @@ export interface RacePrediction {
   bets_count?: number;
   min_return?: number;
   max_return?: number;
+  is_gogo_lamp?: boolean | null;
+  is_chance_lamp?: boolean | null;
 }
 
 export interface RecommendedBet {

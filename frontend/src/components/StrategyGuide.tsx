@@ -84,26 +84,26 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
 
   if (mode === 'golden_baseline') {
     return (
-      <div className="bg-slate-900/80 border border-slate-800 rounded-xl overflow-hidden shadow-lg transition-all duration-200">
+      <div className="bg-slate-900/80 border border-amber-500/30 rounded-xl overflow-hidden shadow-lg transition-all duration-200">
         <button
           onClick={() => setIsOpen(!isOpen)}
-          className="w-full px-4 py-3 bg-gradient-to-r from-amber-950/40 via-slate-900 to-amber-950/40 hover:bg-slate-800/80 flex items-center justify-between text-left transition"
+          className="w-full px-4 py-3 bg-gradient-to-r from-amber-950/50 via-slate-900 to-amber-950/40 hover:bg-slate-800/80 flex items-center justify-between text-left transition"
         >
           <div className="flex items-center space-x-2.5">
             <div className="p-1.5 rounded-lg bg-amber-600/20 text-amber-400 border border-amber-500/30">
               <Crown className="w-4 h-4" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center flex-wrap gap-2">
                 <span className="font-bold text-sm sm:text-base text-slate-100">
-                  【戦略】黄金ベースライン（厳選期待値投資）
+                  【戦略】黄金ベースライン（3段階Tier判定付き・厳選期待値投資）
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  SLSQPポートフォリオ最適化
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.5)]">
+                  👑 Tier 1 & ⭐ Tier 2 実運用合算 回収率 133.6%
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Gatekeeper水面判定 ＆ ケリー基準に基づく長期回収率特化の厳選投資モデル
+                SLSQP最適化買い目の点数・オッズ帯から実弾推奨度（Tier 1〜3）を自動格付け
               </p>
             </div>
           </div>
@@ -117,29 +117,38 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
         {isOpen && (
           <div className="p-4 border-t border-slate-800/80 bg-slate-950/60 space-y-3 text-xs text-slate-300">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="bg-gradient-to-b from-pink-950/30 via-slate-900/90 to-slate-900 border border-pink-500/40 rounded-lg p-3">
+                <span className="text-[11px] font-black px-2 py-0.5 rounded bg-pink-600/30 text-pink-300 border border-pink-400/50">
+                  👑 Tier 1：2点厳選スナイプ（最優先）
+                </span>
+                <p className="text-slate-300 mt-2 leading-relaxed">
+                  SLSQP最適化で<strong>2点に分散配分された勝負レース</strong>。1点勝負より的中安定度が圧倒的に高い主力ライン。
+                </p>
+                <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
+                  直近1ヶ月実績: 的中率 20.0% / 回収率 129.0% (+23,200円)
+                </div>
+              </div>
+              <div className="bg-gradient-to-b from-amber-950/30 via-slate-900/90 to-slate-900 border border-amber-500/40 rounded-lg p-3">
+                <span className="text-[11px] font-black px-2 py-0.5 rounded bg-amber-500/30 text-amber-300 border border-amber-400/50">
+                  ⭐ Tier 2：中穴15倍以下・1点スナイプ
+                </span>
+                <p className="text-slate-300 mt-2 leading-relaxed">
+                  1点厳選レースのうち<strong>実オッズ15.0倍以下の現実的な中穴</strong>を狙い撃つ高効率ライン。
+                </p>
+                <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
+                  直近1ヶ月実績: 的中率 15.4% / 回収率 147.7% (+12,400円)
+                </div>
+              </div>
               <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-500/30">
-                  1. Gatekeeper
+                  🎯 Tier 3：15倍超・高配当1点狙い
                 </span>
                 <p className="text-slate-400 mt-2 leading-relaxed">
-                  イン勝率と水面クラスターから荒れる危険レースを徹底排除。
+                  オッズ15倍〜30倍の1点に集中投下する一撃狙い。的中時は3〜5万円払戻となる反面、連敗時の波が大きいため少額または見送り推奨。
                 </p>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-600/20 text-amber-400 border border-amber-500/30">
-                  2. SLSQP 最適化
-                </span>
-                <p className="text-slate-400 mt-2 leading-relaxed">
-                  相関行列と同時ケリー基準により、期待値（EV）プラスの買い目のみ厳選配分。
-                </p>
-              </div>
-              <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-600/20 text-emerald-400 border border-emerald-500/30">
-                  3. 長期プラス収支
-                </span>
-                <p className="text-slate-400 mt-2 leading-relaxed">
-                  無駄打ちを徹底回避し、勝負レースのみに資金を集中投下。
-                </p>
+                <div className="mt-2 pt-1.5 border-t border-slate-800 text-slate-400 font-mono text-[10px]">
+                  運用目安: 資金余裕時のみ少額参戦 or 見送り
+                </div>
               </div>
             </div>
           </div>
