@@ -175,6 +175,7 @@ class PortfolioOptimizer:
         kelly_fraction: Optional[float] = 0.25,
         use_dynamic_ev: bool = True,
         use_fractional_pool: bool = True,
+        use_return_covariance: bool = True,
     ) -> Dict[str, int]:
         """
         1レース内の最適資金配分を計算し、100円単位の購入金額辞書を返す。
@@ -238,31 +239,39 @@ class PortfolioOptimizer:
             effective_max_exposure = max_exposure
 
         # 3. 【共分散行列の動的構築】
-        # P_i, σ_i = sqrt(P_i * (1 - P_i))
         p_arr = np.array(p_list, dtype=np.float64)
         o_arr = np.array(o_list, dtype=np.float64)
         ev_arr = np.array(ev_list, dtype=np.float64)
-        sigma_arr = np.sqrt(np.maximum(p_arr * (1.0 - p_arr), 1e-9))
 
-        # 静的相関行列から候補の部分行列を抽出
-        idx_arr = np.array(candidate_indices, dtype=int)
-        corr_sub = self.correlation_mask[np.ix_(idx_arr, idx_arr)]
-
-        # Σ_ij = σ_i * σ_j * C_ij
-        cov_matrix = (sigma_arr[:, None] * sigma_arr[None, :]) * corr_sub
-        # 数値安定化用の微小正則化 (Jitter)
-        cov_matrix += np.eye(k) * 1e-8
+        if use_return_covariance:
+            # 排反事象の厳密リターン共分散行列:
+            #   純期待リターン μ_i = EV_i - 1.0
+            #   Var(R_i) = O_i^2 * P_i * (1 - P_i), Cov(R_i, R_j) = - O_i * O_j * P_i * P_j (i != j)
+            # 従来の λ=1.0 スケール (0.1〜5.0 UIスライダー) と整合するよう分散スケール係数 0.005 を適用
+            mu_arr = ev_arr - 1.0
+            op_arr = o_arr * p_arr
+            cov_matrix = np.diag((o_arr ** 2) * p_arr) - np.outer(op_arr, op_arr)
+            cov_matrix += np.eye(k) * 1e-6
+            eff_risk_aversion = float(risk_aversion) * 0.005
+        else:
+            mu_arr = ev_arr
+            sigma_arr = np.sqrt(np.maximum(p_arr * (1.0 - p_arr), 1e-9))
+            idx_arr = np.array(candidate_indices, dtype=int)
+            corr_sub = self.correlation_mask[np.ix_(idx_arr, idx_arr)]
+            cov_matrix = (sigma_arr[:, None] * sigma_arr[None, :]) * corr_sub
+            cov_matrix += np.eye(k) * 1e-8
+            eff_risk_aversion = float(risk_aversion)
 
         # 4. 【最適化 (SLSQP)】
-        # 目的関数: f(w) = - (w^T * EV - 0.5 * λ * w^T * Σ * w)
-        # 勾配: ∇f(w) = - EV + λ * Σ * w
+        # 目的関数: f(w) = - (w^T * μ - 0.5 * λ_eff * w^T * Σ * w)
+        # 勾配: ∇f(w) = - μ + λ_eff * Σ * w
         def objective(w: np.ndarray) -> float:
-            port_ev = np.dot(w, ev_arr)
+            port_ret = np.dot(w, mu_arr)
             port_var = np.dot(w, np.dot(cov_matrix, w))
-            return float(-(port_ev - 0.5 * risk_aversion * port_var))
+            return float(-(port_ret - 0.5 * eff_risk_aversion * port_var))
 
         def gradient(w: np.ndarray) -> np.ndarray:
-            return -ev_arr + risk_aversion * np.dot(cov_matrix, w)
+            return -mu_arr + eff_risk_aversion * np.dot(cov_matrix, w)
 
         # 制約条件: sum(w) <= effective_max_exposure
         constraints = [

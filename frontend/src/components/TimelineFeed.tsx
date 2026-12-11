@@ -79,23 +79,29 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
     }
   };
 
-  // Helper: check Tier 1 / Tier 2 across all 3 modes (with betsMap fallback for golden_baseline)
+  // Helper: check Tier 1 / Tier 2 across all 3 modes (prioritizing DB flags, with betsMap fallback for legacy rows)
   const checkTier1 = (r: HitFocusedPrediction | RacePrediction): boolean => {
+    if (r.is_gogo_lamp !== undefined && r.is_gogo_lamp !== null) {
+      return Boolean(r.is_gogo_lamp);
+    }
     if (isGogoLampActive(r)) return true;
     if (mode === 'golden_baseline' && (r.status.includes('go') || r.hit_status === 'hit' || r.hit_status === 'miss')) {
       const b = betsMap[r.race_id];
-      if (b && b.length === 2) return true;
-      if (r.bets_count === 2) return true;
+      if (b && (b.some((x) => (x.ev || 0) >= 1.38) || b.length >= 2)) return true;
+      if (r.bets_count && r.bets_count >= 2) return true;
     }
     return false;
   };
 
   const checkTier2 = (r: HitFocusedPrediction | RacePrediction): boolean => {
     if (checkTier1(r)) return false;
+    if (r.is_chance_lamp !== undefined && r.is_chance_lamp !== null) {
+      return Boolean(r.is_chance_lamp);
+    }
     if (isChanceLampActive(r)) return true;
     if (mode === 'golden_baseline' && (r.status.includes('go') || r.hit_status === 'hit' || r.hit_status === 'miss')) {
       const b = betsMap[r.race_id];
-      if (b && b.length === 1 && b[0].odds <= 15.0) return true;
+      if (b && (b.length >= 2 || (b.length === 1 && b[0].odds <= 15.0))) return true;
     }
     return false;
   };
@@ -178,8 +184,8 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                 ]
               : mode === 'golden_baseline'
               ? [
-                  { id: 'gogo', label: '👑 Tier 1 (2点厳選・回収129%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
-                  { id: 'chance', label: '⭐ Tier 2以上 (15倍以下・回収134%)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
+                  { id: 'gogo', label: '👑 Tier 1 (超高EV・回収140%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
+                  { id: 'chance', label: '⭐ Tier 2以上 (実弾推奨ライン)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
                 ]
               : [
                   { id: 'gogo', label: '🎰 GOGO! (回収110%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
@@ -307,7 +313,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                         {mode === 'manshu_sniper'
                           ? 'Tier1 (回収443%)'
                           : mode === 'golden_baseline'
-                          ? '2点厳選 (回収129%)'
+                          ? '超高EV≧1.38 (回収140%)'
                           : '超激アツ (回収110%)'}
                       </span>
                     </span>
@@ -325,7 +331,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                         {mode === 'manshu_sniper'
                           ? 'Tier2 (回収243%)'
                           : mode === 'golden_baseline'
-                          ? '15倍以下1点 (回収148%)'
+                          ? '分散・15倍以下'
                           : '好機 (回収101%)'}
                       </span>
                     </span>

@@ -1941,14 +1941,16 @@ def sync_recent_exhibitions(days: int = 10, sqlite_db_path: str = SQLITE_DB_PATH
     自宅PCの boatrace.db から直近N日分の展示タイムを抽出し、
     Supabase (PostgreSQL) の recent_exhibitions テーブルへ一括同期 (Upsert) する。
     """
-    target_path = sqlite_db_path
-    if not os.path.exists(target_path):
-        alt_path = r'D:\BOAT2504_Base_line\BOAT2504_DB\boatrace.db'
-        if os.path.exists(alt_path):
-            target_path = alt_path
-        else:
-            logger.warning(f"⚠️ SQLite DB ({sqlite_db_path}) が見つからないため、展示タイム同期をスキップします。")
-            return 0
+    primary_master_db = r'D:\BOAT2504_Base_line\BOAT2504_DB\boatrace.db'
+    if sqlite_db_path == SQLITE_DB_PATH and os.path.exists(primary_master_db):
+        target_path = primary_master_db
+    elif os.path.exists(sqlite_db_path):
+        target_path = sqlite_db_path
+    elif os.path.exists(primary_master_db):
+        target_path = primary_master_db
+    else:
+        logger.warning(f"⚠️ SQLite DB ({sqlite_db_path}) が見つからないため、展示タイム同期をスキップします。")
+        return 0
 
     logger.info(f"🔄 [Sync Exhibitions] SQLite ({target_path}) から直近 {days} 日分の展示タイムを抽出中...")
     

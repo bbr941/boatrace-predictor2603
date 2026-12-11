@@ -96,7 +96,7 @@ export const RaceButton: React.FC<RaceButtonProps> = ({ race, isSelected, onClic
               <span>🎯 {betsCount}点 ({totalBet.toLocaleString()}円)</span>
             </div>
             <div className="text-[11px] text-amber-300 font-mono font-black drop-shadow-[0_0_4px_rgba(245,158,11,0.8)]">
-              {isManshu ? '★回収443%検証 (激熱)' : isGolden ? '★Tier1: 2点厳選 (回収129%)' : '★期待回収110%超 (激熱)'}
+              {isManshu ? '★回収443%検証 (激熱)' : isGolden ? '★Tier1: 超高EV (回収140%)' : '★期待回収110%超 (激熱)'}
             </div>
           </div>
         );
@@ -109,7 +109,7 @@ export const RaceButton: React.FC<RaceButtonProps> = ({ race, isSelected, onClic
               <span>🎯 {betsCount}点 ({totalBet.toLocaleString()}円)</span>
             </div>
             <div className="text-[11px] text-amber-300 font-mono font-black drop-shadow-[0_0_4px_rgba(245,158,11,0.8)]">
-              {isManshu ? '★回収243%検証 (好機)' : isGolden ? '★Tier2: 15倍以下 (回収148%)' : '★期待回収101%超 (好機)'}
+              {isManshu ? '★回収243%検証 (好機)' : isGolden ? '★Tier2: 分散・15倍以下' : '★期待回収101%超 (好機)'}
             </div>
           </div>
         );

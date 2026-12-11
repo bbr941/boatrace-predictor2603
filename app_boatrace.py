@@ -2172,12 +2172,12 @@ else:
         hybrid_alpha = 0.0
         if is_regime_a:
             sniper_go = True
-            sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd)"
-            hybrid_alpha = 0.6
+            sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.65)"
+            hybrid_alpha = 0.65
         elif is_regime_b:
             sniper_go = True
-            sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Benter)"
-            hybrid_alpha = 0.0
+            sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.50)"
+            hybrid_alpha = 0.50
         elif is_regime_c:
             sniper_go = True
             heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
@@ -2218,10 +2218,10 @@ else:
                 sub_sum = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
                 p_sub = np.where(sub_sum > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_sum, 1e-9), 0.20)
                 init_sub = probs_to_init_scores(p_sub, clip_eps=1e-4)
-                init_23 = probs_to_init_scores(np.clip(p_sub * 2.0, 1e-4, 1.0 - 1e-4), clip_eps=1e-4)
                 df_2 = prepare_features_for_model(df_feat, model_2nd)
+                df_3 = prepare_features_for_model(df_feat, model_3rd)
                 p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub, -30, 30)))
-                p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_2, raw_score=True) + init_23, -30, 30)))
+                p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_3, raw_score=True) + init_sub, -30, 30)))
                 boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
                 cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
                 cond3_d = {int(boats_arr[i]): max(float(p_c3[i]), 1e-9) for i in range(len(boats_arr))}
@@ -2258,7 +2258,7 @@ else:
                     }
                 else:
                     target_probs_dict = {
-                        c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3', '4') else 0.0)
+                        c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
                         for c, p in benter_probs_dict.items()
                     }
             else:

@@ -50,13 +50,17 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
     ? (typeof race.profit === 'number' ? race.profit : (isResolved ? (isHit ? payout - totalBet : -totalBet) : 0))
     : 0;
 
-  const isGogo =
-    isGogoLampActive(race) ||
-    (mode === 'golden_baseline' && isInvested && (bets.length === 2 || race.bets_count === 2));
+  const hasDbFlags = race.is_gogo_lamp !== undefined && race.is_gogo_lamp !== null;
+  const isGogo = hasDbFlags
+    ? Boolean(race.is_gogo_lamp)
+    : (isGogoLampActive(race) ||
+        (mode === 'golden_baseline' && isInvested && (bets.some((x) => (x.ev || 0) >= 1.38) || bets.length >= 2 || (race.bets_count || 0) >= 2)));
   const isChance =
     !isGogo &&
-    (isChanceLampActive(race) ||
-      (mode === 'golden_baseline' && isInvested && bets.length === 1 && bets[0].odds <= 15.0));
+    (race.is_chance_lamp !== undefined && race.is_chance_lamp !== null
+      ? Boolean(race.is_chance_lamp)
+      : (isChanceLampActive(race) ||
+          (mode === 'golden_baseline' && isInvested && (bets.length >= 2 || (bets.length === 1 && bets[0].odds <= 15.0)))));
   const minReturn = (race as HitFocusedPrediction).min_return || (bets.length > 0 ? Math.min(...bets.map(b => b.expected_return || Math.round(b.bet_amount * b.odds))) : 0);
 
   return (
@@ -83,7 +87,7 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                     {mode === 'manshu_sniper'
                       ? '🔥 激熱万舟 (回収443%)'
                       : mode === 'golden_baseline'
-                      ? '👑 Tier 1 (2点厳選・回収129%)'
+                      ? '👑 Tier 1 (超高EV・回収140%)'
                       : '🎰 GOGO! (110%)'}
                   </span>
                 ) : isChance ? (
@@ -92,7 +96,7 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                     {mode === 'manshu_sniper'
                       ? '💣 万舟好機 (回収243%)'
                       : mode === 'golden_baseline'
-                      ? '⭐ Tier 2 (15倍以下・回収148%)'
+                      ? '⭐ Tier 2 (分散・15倍以下)'
                       : 'CHANCE (101%)'}
                   </span>
                 ) : mode === 'golden_baseline' && isInvested ? (

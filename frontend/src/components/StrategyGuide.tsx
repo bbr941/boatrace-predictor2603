@@ -99,11 +99,11 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
                   【戦略】黄金ベースライン（3段階Tier判定付き・厳選期待値投資）
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.5)]">
-                  👑 Tier 1 & ⭐ Tier 2 実運用合算 回収率 133.6%
+                  👑 新OOT検証: Tier 1 回収率 139.6% / 全域 121.9%
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                SLSQP最適化買い目の点数・オッズ帯から実弾推奨度（Tier 1〜3）を自動格付け
+                真の2・3着条件付き残差×厳密リターン共分散最適化・逆スジ(1-4)排除済みの3段階Tier自動格付け
               </p>
             </div>
           </div>
@@ -119,32 +119,32 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="bg-gradient-to-b from-pink-950/30 via-slate-900/90 to-slate-900 border border-pink-500/40 rounded-lg p-3">
                 <span className="text-[11px] font-black px-2 py-0.5 rounded bg-pink-600/30 text-pink-300 border border-pink-400/50">
-                  👑 Tier 1：2点厳選スナイプ（最優先）
+                  👑 Tier 1：超高期待値スナイプ（EV≧1.38・最優先）
                 </span>
                 <p className="text-slate-300 mt-2 leading-relaxed">
-                  SLSQP最適化で<strong>2点に分散配分された勝負レース</strong>。1点勝負より的中安定度が圧倒的に高い主力ライン。
+                  1-2/1-3本命スジまたは逆転スジのうち<strong>最大期待値 EV≧1.38</strong>を検知した最優先勝負ライン。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  直近1ヶ月実績: 的中率 20.0% / 回収率 129.0% (+23,200円)
+                  最新OOT検証(9-12月): 回収率 139.6% (+154,600円 / MDD 8.8万円)
                 </div>
               </div>
               <div className="bg-gradient-to-b from-amber-950/30 via-slate-900/90 to-slate-900 border border-amber-500/40 rounded-lg p-3">
                 <span className="text-[11px] font-black px-2 py-0.5 rounded bg-amber-500/30 text-amber-300 border border-amber-400/50">
-                  ⭐ Tier 2：中穴15倍以下・1点スナイプ
+                  ⭐ Tier 2：複数点分散・15倍以下安定スナイプ
                 </span>
                 <p className="text-slate-300 mt-2 leading-relaxed">
-                  1点厳選レースのうち<strong>実オッズ15.0倍以下の現実的な中穴</strong>を狙い撃つ高効率ライン。
+                  厳密リターン共分散による<strong>複数点リスク分散または実オッズ15.0倍以下</strong>の現実的な中穴ライン。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  直近1ヶ月実績: 的中率 15.4% / 回収率 147.7% (+12,400円)
+                  実運用＆OOT検証: 安定プラス期待値ライン（実弾推奨）
                 </div>
               </div>
               <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-500/30">
-                  🎯 Tier 3：15倍超・高配当1点狙い
+                  🎯 Tier 3：境界EV（1.25〜1.37）× 15倍超1点
                 </span>
                 <p className="text-slate-400 mt-2 leading-relaxed">
-                  オッズ15倍〜30倍の1点に集中投下する一撃狙い。的中時は3〜5万円払戻となる反面、連敗時の波が大きいため少額または見送り推奨。
+                  境界EV帯でオッズ15倍〜30倍の1点に投下する一撃狙い。逆スジ1-4排除により全体期待値は改善済みですが連敗分散に注意。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-slate-400 font-mono text-[10px]">
                   運用目安: 資金余裕時のみ少額参戦 or 見送り

@@ -608,7 +608,7 @@ def fetch_series_momentum(venue_code: int, racer_ids: list, race_date: str = Non
     if not racer_ids:
         return momentum_dict
 
-    sqlite_paths = [os.path.join(BASE_DIR, 'boatrace.db'), r'D:\BOAT2504_Base_line\BOAT2504_DB\boatrace.db']
+    sqlite_paths = [r'D:\BOAT2504_Base_line\BOAT2504_DB\boatrace.db', os.path.join(BASE_DIR, 'boatrace.db')]
     sqlite_db = None
     for sp in sqlite_paths:
         if os.path.exists(sp):
@@ -1105,20 +1105,24 @@ def send_discord_notification(
     table_lines.append("```")
     bets_formatted_table = "\n".join(table_lines)
 
+    max_bet_ev = max([benter_probs.get(c, 0.0) * all_odds.get(c, 0.0) for c in bets.keys()], default=0.0) if bets else 0.0
     min_bet_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if bets else 999.0
-    is_tier1 = (len(bets) == 2)
-    is_tier2 = (len(bets) == 1 and min_bet_odds <= 15.0)
+    is_tier1 = (max_bet_ev >= 1.38)
+    is_tier2 = (not is_tier1) and (len(bets) >= 2 or min_bet_odds <= 15.0)
     if is_tier1:
-        tier_prefix = "👑 【Tier 1: 2点厳選スナイプ】"
-        tier_note = "🔥 **実弾推奨 Tier 1 (直近1ヶ月実績: 的中率20.0% / 回収率129.0%)**"
+        tier_prefix = "👑 【Tier 1: 超高期待値スナイプ】"
+        tier_field_val = f"**👑 Tier 1（最優先・実弾推奨）**\n最大EV {max_bet_ev:.2f} (≧1.38) / OOT ROI 139.6%"
+        tier_note = "🔥 **実弾最優先 Tier 1 (最新OOT検証: 回収率139.6% / +154,600円 / 逆スジ1-4完全排除)**"
         embed_color = 0xFFD700  # ゴールド
     elif is_tier2:
-        tier_prefix = "⭐ 【Tier 2: 中穴15倍以下1点】"
-        tier_note = "✨ **実弾推奨 Tier 2 (直近1ヶ月実績: 的中率15.4% / 回収率147.7%)**"
+        tier_prefix = "⭐ 【Tier 2: 分散・中穴安定スナイプ】"
+        tier_field_val = "**⭐ Tier 2（実弾推奨）**\n複数点分散 or 15倍以下 / 安定期待値帯"
+        tier_note = "✨ **実弾推奨 Tier 2 (厳密リターン共分散配分・中穴15倍以下または複数点分散)**"
         embed_color = 0x00E676  # エメラルドグリーン
     else:
-        tier_prefix = "🎯 【Tier 3: 高配当1点狙い】"
-        tier_note = "ℹ️ **Tier 3: 15倍超の高配当1点スナイプ (ハイリスク・高配当待ち)**"
+        tier_prefix = "🎯 【Tier 3: 境界EV・高配当1点】"
+        tier_field_val = "**🎯 Tier 3（見送り or 少額推奨）**\nEV 1.25〜1.37 × 15倍超1点"
+        tier_note = "ℹ️ **Tier 3: 境界EV帯の15倍超1点スナイプ (分散大・見送りまたは少額推奨)**"
         embed_color = 0x2979FF  # ブルー
 
     title_text = f"{tier_prefix} {venue_name} {race_no}R（締切 {deadline_str} / 発走5分前）"
@@ -1132,18 +1136,18 @@ def send_discord_notification(
         "color": embed_color,
         "fields": [
             {
+                "name": "🏷️ Tierランク判定",
+                "value": tier_field_val,
+                "inline": True
+            },
+            {
                 "name": "🛡️ Gatekeeper 信頼度",
                 "value": f"**P1 = {max_p1:.1%}** ({top_boat}号艇本命 / 2位差: {prob_gap:+.1%})",
                 "inline": True
             },
             {
-                "name": "🏟️ 会場クラスタ",
-                "value": f"**{cluster_name}** (Cluster {cluster_id})",
-                "inline": True
-            },
-            {
-                "name": "💰 推奨投資総額",
-                "value": f"**{total_bet:,} 円** (資金比率: {total_bet/bankroll:.1%})",
+                "name": "🏟️ 会場クラスタ / 総投資",
+                "value": f"**{cluster_name}** (C{cluster_id}) / **{total_bet:,}円** ({total_bet/bankroll:.1%})",
                 "inline": True
             },
             {
@@ -1158,7 +1162,7 @@ def send_discord_notification(
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
     }
     
-    logger.info(f"✨ [DISCORD NOTIFICATION TRIGGERED] {venue_name} {race_no}R | 投資総額: {total_bet:,}円 | 買い目: {len(bets)}点")
+    logger.info(f"✨ [DISCORD NOTIFICATION TRIGGERED] {title_text} | 投資総額: {total_bet:,}円 | 買い目: {len(bets)}点")
     
     # Supabase へ通知ログを保存
     try:
@@ -1175,7 +1179,8 @@ def send_discord_notification(
     if dry_run or not webhook_url:
         logger.info("[DRY-RUN / NO WEBHOOK] Discord送信をスキップしました (Payloadはコンソールに出力):")
         print("\n" + "=" * 65)
-        print(f"🚀 【投資GOサイン】{venue_name} {race_no}R (締切 {deadline_str})")
+        print(title_text)
+        print(f"Tier判定: {tier_field_val.splitlines()[0]}")
         print(f"Gatekeeper P1: {max_p1:.1%} ({top_boat}号艇) | クラスタ: {cluster_name}")
         print(f"推奨投資総額: {total_bet:,}円 (最高払戻: {int(max_return):,}円)")
         print(bets_formatted_table)
@@ -1828,19 +1833,19 @@ def evaluate_race(
     eff_d2, eff_d3 = (0.70, 0.80) if is_regime_c else (cluster_d2, cluster_d3)
     if is_regime_a:
         sniper_go = True
-        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd)"
-        hybrid_alpha = 0.6
+        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.65)"
+        hybrid_alpha = 0.65
     elif is_regime_b:
         sniper_go = True
-        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Benter)"
-        hybrid_alpha = 0.0
+        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.50)"
+        hybrid_alpha = 0.50
     elif is_regime_c:
         sniper_go = True
         heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
         sniper_node = f"Regime C: 逆転スナイプ [{heads_str}→1号艇2着残し] (Overlay>=11%)"
         hybrid_alpha = 0.0
 
-    # 7. 会場クラスタ別 Benter 確率展開 & 条件付き2・3着ハイブリッド統合
+    # 7. 会場クラスタ別 Benter 確率展開 & 条件付き2・真の3着ハイブリッド統合
     benter_probs, _, _ = calculate_benter_probs(
         p1_dict_residual,
         d2=eff_d2,
@@ -1856,10 +1861,10 @@ def evaluate_race(
             sub_sum = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
             p_sub = np.where(sub_sum > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_sum, 1e-9), 0.20)
             init_sub = probs_to_init_scores(p_sub, clip_eps=1e-4)
-            init_23 = probs_to_init_scores(np.clip(p_sub * 2.0, 1e-4, 1.0 - 1e-4), clip_eps=1e-4)
             df_2 = prepare_features_for_model(df_feat, model_2nd)
+            df_3 = prepare_features_for_model(df_feat, model_3rd)
             p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub, -30, 30)))
-            p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_2, raw_score=True) + init_23, -30, 30)))
+            p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_3, raw_score=True) + init_sub, -30, 30)))
             boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
             cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
             cond3_d = {int(boats_arr[i]): max(float(p_c3[i]), 1e-9) for i in range(len(boats_arr))}
@@ -1894,10 +1899,10 @@ def evaluate_race(
                     sub_s = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
                     p_s = np.where(sub_s > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_s, 1e-9), 0.20)
                     in_s2 = probs_to_init_scores(p_s, clip_eps=1e-4)
-                    in_s3 = probs_to_init_scores(np.clip(p_s * 2.0, 1e-4, 1.0 - 1e-4), clip_eps=1e-4)
                     df_2h = prepare_features_for_model(df_feat, m2_h)
+                    df_3h = prepare_features_for_model(df_feat, m3_h)
                     pc2_h = 1.0 / (1.0 + np.exp(-np.clip(m2_h.predict(df_2h, raw_score=True) + in_s2, -30, 30)))
-                    pc3_h = 1.0 / (1.0 + np.exp(-np.clip(m3_h.predict(df_2h, raw_score=True) + in_s3, -30, 30)))
+                    pc3_h = 1.0 / (1.0 + np.exp(-np.clip(m3_h.predict(df_3h, raw_score=True) + in_s2, -30, 30)))
                     b_arr = df_feat['boat_number'].to_numpy(dtype=int)
                     c2_map = {int(b_arr[i]): max(float(pc2_h[i]), 1e-9) for i in range(len(b_arr))}
                     c3_map = {int(b_arr[i]): max(float(pc3_h[i]), 1e-9) for i in range(len(b_arr))}
@@ -1934,13 +1939,12 @@ def evaluate_race(
                 # 2026年OOT実績: 170R / 91的中 (的中率53.5%) / 回収率104.2% (+8,701円)
                 if is_gogo_cand and (exp_roi_hit >= 1.10):
                     is_gogo_lamp = True
-                # ⭐ CHANCEランプ点灯判定 (新モデル＋2・3着モデル対応): 1号艇本命 & P1>=60% & モーター>=36% & 合成オッズ>=2.0 & 期待回収率>=1.05
-                # 2026年OOT実績: 198R / 86的中 (的中率43.4%) / 回収率105.5% (+11,568円)
-                elif (top_boat == 1) and (max_p1 is not None and max_p1 >= 0.60) and (b1_motor_rate >= 36.0) and (syn_odds_hit >= 2.0) and (exp_roi_hit >= 1.05):
+                # ⭐ CHANCEランプ点灯判定 (新モデル＋残差オーバーレイ＋2・真の3着モデル対応): 1号艇本命 & P1>=60% & 残差オーバーレイ(Res>Mkt) & モーター>=36% & 合成オッズ>=2.0 & 期待回収率>=1.05
+                elif (top_boat == 1) and (max_p1 is not None and max_p1 >= 0.60) and (b1_p_res > b1_p_mkt) and (b1_motor_rate >= 36.0) and (syn_odds_hit >= 2.0) and (exp_roi_hit >= 1.05):
                     is_chance_lamp = True
         except Exception: pass
 
-    # 9. ポートフォリオ最適化 (Regime A/B: 1-2/3/4-x, Regime C: 2/3/4-1-x スジ舟券フィルタ適用)
+    # 9. ポートフォリオ最適化 (Regime A/B: 1-2/3-x 本命逃げ追走スジ厳選 [1-4-*逆スジ構造赤字を排除], Regime C: 2/3/4-1-x 逆転スジ)
     if is_regime_c:
         allowed_h_strs = {str(b) for b in regime_c_heads}
         sniper_probs_dict = {
@@ -1949,7 +1953,7 @@ def evaluate_race(
         }
     else:
         sniper_probs_dict = {
-            c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3', '4') else 0.0)
+            c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
             for c, p in benter_probs_dict.items()
         }
     optimizer = PortfolioOptimizer()
@@ -2118,9 +2122,10 @@ def evaluate_race(
     # 本番用の race_predictions テーブルへ全評価レースの推論結果・判定ステータス・Tier判定を保存（INSERT/UPSERT）
     golden_total_bet = sum(bets.values()) if is_investment_go else 0
     golden_bets_count = len(bets) if is_investment_go else 0
+    golden_max_ev = max([benter_probs_dict.get(c, 0.0) * all_odds.get(c, 0.0) for c in bets.keys()], default=0.0) if (is_investment_go and bets) else 0.0
     golden_min_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if (is_investment_go and bets) else 999.0
-    is_golden_tier1 = bool(is_investment_go and golden_bets_count == 2)
-    is_golden_tier2 = bool(is_investment_go and golden_bets_count == 1 and golden_min_odds <= 15.0)
+    is_golden_tier1 = bool(is_investment_go and golden_max_ev >= 1.38)
+    is_golden_tier2 = bool(is_investment_go and (not is_golden_tier1) and (golden_bets_count >= 2 or golden_min_odds <= 15.0))
     try:
         db_manager.save_race_prediction(
             race_id=race_id, race_date=date_str, venue_code=venue_code,
@@ -2615,25 +2620,52 @@ def evaluate_mock_race(
 
     sniper_go = False
     sniper_node = ""
+    hybrid_alpha = 0.0
     if is_regime_a:
         sniper_go = True
-        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd)"
+        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.65)"
+        hybrid_alpha = 0.65
     elif is_regime_b:
         sniper_go = True
-        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Benter)"
+        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.50)"
+        hybrid_alpha = 0.50
     elif is_regime_c:
         sniper_go = True
         heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
         sniper_node = f"Regime C: 逆転スナイプ [{heads_str}→1号艇2着残し] (Overlay>=11%)" 
     
-    # Benter 展開
+    # Benter 展開 & 条件付き2・真の3着ハイブリッド統合
+    eff_d2, eff_d3 = (0.70, 0.80) if is_regime_c else (cluster_d2, cluster_d3)
     benter_probs, _, _ = calculate_benter_probs(
         p1_dict_residual,
-        d2=cluster_d2,
-        d3=cluster_d3,
+        d2=eff_d2,
+        d3=eff_d3,
         calibration_method='direct'
     )
     benter_probs_dict = {p['combo']: p['prob'] for p in benter_probs}
+
+    if hybrid_alpha > 0.0 and os.path.exists(MODEL_2ND_PATH) and os.path.exists(MODEL_3RD_PATH):
+        try:
+            model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
+            model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
+            sub_sum = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
+            p_sub = np.where(sub_sum > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_sum, 1e-9), 0.20)
+            init_sub = probs_to_init_scores(p_sub, clip_eps=1e-4)
+            df_2 = prepare_features_for_model(df_feat, model_2nd)
+            df_3 = prepare_features_for_model(df_feat, model_3rd)
+            p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub, -30, 30)))
+            p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_3, raw_score=True) + init_sub, -30, 30)))
+            boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+            cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
+            cond3_d = {int(boats_arr[i]): max(float(p_c3[i]), 1e-9) for i in range(len(boats_arr))}
+            for b1, b2, b3 in itertools.permutations(boats_arr, 3):
+                c_key = f"{int(b1)}-{int(b2)}-{int(b3)}"
+                prob2_c = cond2_d[int(b2)] / sum(cond2_d[int(b)] for b in boats_arr if b != b1)
+                prob3_c = cond3_d[int(b3)] / sum(cond3_d[int(b)] for b in boats_arr if b != b1 and b != b2)
+                p_cond = float(p1_dict_residual.get(int(b1), 0.0)) * prob2_c * prob3_c
+                benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
+        except Exception:
+            pass
     
     # 的中特化（動的ダッチング）をメモリ上で計算
     bets_hit_focused = {}
@@ -2670,11 +2702,18 @@ def evaluate_mock_race(
                     is_chance_lamp = True
         except Exception: pass
 
-    # 最適化 (黄金ベースライン: 2着5・6号艇除外フィルタ適用)
-    sniper_probs_dict = {
-        c: (p if len(c.split('-')) == 3 and c.split('-')[1] not in ('5', '6') else 0.0)
-        for c, p in benter_probs_dict.items()
-    }
+    # 最適化 (黄金ベースライン: Regime A/B は 1-2/3-x 本命逃げ追走スジ厳選、Regime C は 2/3/4-1-x)
+    if is_regime_c:
+        allowed_h_strs = {str(b) for b in regime_c_heads}
+        sniper_probs_dict = {
+            c: (p if len(c.split('-')) == 3 and c.split('-')[0] in allowed_h_strs and c.split('-')[1] == '1' else 0.0)
+            for c, p in benter_probs_dict.items()
+        }
+    else:
+        sniper_probs_dict = {
+            c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
+            for c, p in benter_probs_dict.items()
+        }
     optimizer = PortfolioOptimizer()
     bets = optimizer.optimize_funds(
         probabilities=sniper_probs_dict,
@@ -2810,15 +2849,24 @@ def evaluate_mock_race(
     except Exception as e:
         logger.warning(f"MOCK万舟スナイパーデータの保存エラー: {e}")
     
-    # Supabase 保存 (推論結果・ステータス)
+    # Supabase 保存 (推論結果・ステータス・Tier判定)
     mock_status = f"mock_{status}" if not status.startswith("mock_") else status
+    mock_bets_count = len(bets) if is_investment_go else 0
+    mock_max_ev = max([benter_probs_dict.get(c, 0.0) * all_odds.get(c, 0.0) for c in bets.keys()], default=0.0) if (is_investment_go and bets) else 0.0
+    mock_min_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if (is_investment_go and bets) else 999.0
+    mock_is_tier1 = bool(is_investment_go and mock_max_ev >= 1.38)
+    mock_is_tier2 = bool(is_investment_go and (not mock_is_tier1) and (mock_bets_count >= 2 or mock_min_odds <= 15.0))
     try:
         db_manager.save_race_prediction(
             race_id=race_id, race_date=date_str, venue_code=venue_code,
             venue_name=v_name, race_no=race_no, deadline_time="15:25 (MOCK)",
             top_boat=top_boat, max_p1=max_p1, prob_gap=prob_gap, gatekeeper_passed=gatekeeper_passed,
             cluster_id=cluster_id, cluster_name=cluster_name, status=mock_status,
-            source="auto"
+            source="auto",
+            total_bet=total_bet,
+            bets_count=mock_bets_count,
+            is_gogo_lamp=mock_is_tier1,
+            is_chance_lamp=mock_is_tier2
         )
     except Exception as e:
         logger.warning(f"MOCK推論結果のDB保存例外: {e}")
