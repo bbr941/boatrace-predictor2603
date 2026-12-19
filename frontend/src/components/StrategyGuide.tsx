@@ -99,7 +99,7 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
                   【戦略】黄金ベースライン（3段階Tier判定付き・厳選期待値投資）
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.5)]">
-                  👑 新OOT検証: Tier 1 回収率 139.6% / 全域 121.9%
+                  👑 新OOT検証: Tier 1 回収率 164.3% / Tier 1+2 147.2%
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -125,7 +125,7 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
                   1-2/1-3本命スジまたは逆転スジのうち<strong>最大期待値 EV≧1.38</strong>を検知した最優先勝負ライン。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  最新OOT検証(9-12月): 回収率 139.6% (+154,600円 / MDD 8.8万円)
+                  最新OOT検証(9-12月): 的中率 9.6% / 回収率 164.3% (+186,400円 / MDD 6.0万円)
                 </div>
               </div>
               <div className="bg-gradient-to-b from-amber-950/30 via-slate-900/90 to-slate-900 border border-amber-500/40 rounded-lg p-3">

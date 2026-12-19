@@ -184,7 +184,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                 ]
               : mode === 'golden_baseline'
               ? [
-                  { id: 'gogo', label: '👑 Tier 1 (超高EV・回収140%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
+                  { id: 'gogo', label: '👑 Tier 1 (超高EV・回収164%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
                   { id: 'chance', label: '⭐ Tier 2以上 (実弾推奨ライン)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
                 ]
               : [
@@ -313,7 +313,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                         {mode === 'manshu_sniper'
                           ? 'Tier1 (回収443%)'
                           : mode === 'golden_baseline'
-                          ? '超高EV≧1.38 (回収140%)'
+                          ? '超高EV≧1.38 (回収164%)'
                           : '超激アツ (回収110%)'}
                       </span>
                     </span>

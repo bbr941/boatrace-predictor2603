@@ -87,7 +87,7 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                     {mode === 'manshu_sniper'
                       ? '🔥 激熱万舟 (回収443%)'
                       : mode === 'golden_baseline'
-                      ? '👑 Tier 1 (超高EV・回収140%)'
+                      ? '👑 Tier 1 (超高EV・回収164%)'
                       : '🎰 GOGO! (110%)'}
                   </span>
                 ) : isChance ? (

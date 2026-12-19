@@ -232,29 +232,39 @@ def train_residual_model(
     model.save_model(model_output_path)
     print(f"  💾 モデル保存完了: {model_output_path} (サイズ: {os.path.getsize(model_output_path)/1024:.1f} KB)", flush=True)
 
-    # 追加: 1号艇1着時の条件付き2着・真の3着モデル (model_2nd.txt / model_3rd.txt) の学習・保存
-    print("  - 1号艇逃げ時の条件付き2着・真の3着残差モデル (model_2nd.txt / model_3rd.txt) を学習中...", flush=True)
+    # 追加: 1号艇1着時の条件付き2着 (残り5艇母集団) ・条件付き3着 (2着艇除外後の残り4艇母集団) 残差モデル (model_2nd.txt / model_3rd.txt) の学習・保存
+    print("  - 1号艇逃げ時の条件付き2着(5艇)・3着(残り4艇)残差モデル (model_2nd.txt / model_3rd.txt) を学習中...", flush=True)
     b1_won_races = set(train_df[(train_df['boat_number'] == 1) & (train_df['rank'] == 1)]['race_id'])
-    sub_train = train_df[train_df['race_id'].isin(b1_won_races) & (train_df['boat_number'] >= 2)].copy()
-    sub_sums = sub_train.groupby('race_id')['syn_win_rate'].transform('sum')
-    p_sub_norm = np.where(sub_sums > 0, sub_train['syn_win_rate'] / np.maximum(sub_sums, 1e-9), 0.20)
-    sub_train['init_score_sub'] = probs_to_init_scores(p_sub_norm, clip_eps=1e-4)
-    sub_train['y_is_2nd'] = (sub_train['rank'] == 2).astype(int)
-    sub_train['y_is_3rd'] = (sub_train['rank'] == 3).astype(int)
-    sub_dates = sorted(sub_train['race_date'].unique())
-    sub_split = sub_dates[int(len(sub_dates) * 0.85)]
-    tr_m = sub_train['race_date'] < sub_split
-    va_m = sub_train['race_date'] >= sub_split
     params_sub = {**params, 'max_depth': 5, 'num_leaves': 23, 'min_data_in_leaf': 60}
-    dtr_2 = lgb.Dataset(sub_train.loc[tr_m, features], label=sub_train.loc[tr_m, 'y_is_2nd'], init_score=sub_train.loc[tr_m, 'init_score_sub'])
-    dva_2 = lgb.Dataset(sub_train.loc[va_m, features], label=sub_train.loc[va_m, 'y_is_2nd'], init_score=sub_train.loc[va_m, 'init_score_sub'], reference=dtr_2)
+
+    # Stage 2 (model_2nd.txt): 1号艇以外の残り5艇 (boat_number >= 2) から2着 (rank == 2) を予測
+    sub_train_2 = train_df[train_df['race_id'].isin(b1_won_races) & (train_df['boat_number'] >= 2)].copy()
+    sub_sums_2 = sub_train_2.groupby('race_id')['syn_win_rate'].transform('sum')
+    p_sub_2 = np.where(sub_sums_2 > 0, sub_train_2['syn_win_rate'] / np.maximum(sub_sums_2, 1e-9), 0.20)
+    sub_train_2['init_score_2'] = probs_to_init_scores(p_sub_2, clip_eps=1e-4)
+    sub_train_2['y_is_2nd'] = (sub_train_2['rank'] == 2).astype(int)
+    sub_dates = sorted(sub_train_2['race_date'].unique())
+    sub_split = sub_dates[int(len(sub_dates) * 0.85)]
+    tr_m2 = sub_train_2['race_date'] < sub_split
+    va_m2 = sub_train_2['race_date'] >= sub_split
+    dtr_2 = lgb.Dataset(sub_train_2.loc[tr_m2, features], label=sub_train_2.loc[tr_m2, 'y_is_2nd'], init_score=sub_train_2.loc[tr_m2, 'init_score_2'])
+    dva_2 = lgb.Dataset(sub_train_2.loc[va_m2, features], label=sub_train_2.loc[va_m2, 'y_is_2nd'], init_score=sub_train_2.loc[va_m2, 'init_score_2'], reference=dtr_2)
     m_2nd = lgb.train(params_sub, dtr_2, valid_sets=[dva_2], num_boost_round=600, callbacks=[lgb.early_stopping(50, verbose=False)])
     m_2nd.save_model('model_2nd.txt')
-    dtr_3 = lgb.Dataset(sub_train.loc[tr_m, features], label=sub_train.loc[tr_m, 'y_is_3rd'], init_score=sub_train.loc[tr_m, 'init_score_sub'])
-    dva_3 = lgb.Dataset(sub_train.loc[va_m, features], label=sub_train.loc[va_m, 'y_is_3rd'], init_score=sub_train.loc[va_m, 'init_score_sub'], reference=dtr_3)
+
+    # Stage 3 (model_3rd.txt): 1着(1号艇)・2着艇を除いた残り4艇 (rank >= 3) のみを母集団として3着 (rank == 3) を予測
+    sub_train_3 = train_df[train_df['race_id'].isin(b1_won_races) & (train_df['boat_number'] >= 2) & (train_df['rank'] >= 3)].copy()
+    sub_sums_3 = sub_train_3.groupby('race_id')['syn_win_rate'].transform('sum')
+    p_sub_3 = np.where(sub_sums_3 > 0, sub_train_3['syn_win_rate'] / np.maximum(sub_sums_3, 1e-9), 0.25)
+    sub_train_3['init_score_3'] = probs_to_init_scores(p_sub_3, clip_eps=1e-4)
+    sub_train_3['y_is_3rd'] = (sub_train_3['rank'] == 3).astype(int)
+    tr_m3 = sub_train_3['race_date'] < sub_split
+    va_m3 = sub_train_3['race_date'] >= sub_split
+    dtr_3 = lgb.Dataset(sub_train_3.loc[tr_m3, features], label=sub_train_3.loc[tr_m3, 'y_is_3rd'], init_score=sub_train_3.loc[tr_m3, 'init_score_3'])
+    dva_3 = lgb.Dataset(sub_train_3.loc[va_m3, features], label=sub_train_3.loc[va_m3, 'y_is_3rd'], init_score=sub_train_3.loc[va_m3, 'init_score_3'], reference=dtr_3)
     m_3rd = lgb.train(params_sub, dtr_3, valid_sets=[dva_3], num_boost_round=600, callbacks=[lgb.early_stopping(50, verbose=False)])
     m_3rd.save_model('model_3rd.txt')
-    print(f"  💾 条件付き2・真の3着モデル保存完了: model_2nd.txt (iter={m_2nd.best_iteration}), model_3rd.txt (iter={m_3rd.best_iteration})", flush=True)
+    print(f"  💾 条件付き2着(5艇)・3着(4艇)モデル保存完了: model_2nd.txt (iter={m_2nd.best_iteration}), model_3rd.txt (iter={m_3rd.best_iteration})", flush=True)
 
     # ==========================================
     # 評価とパフォーマンス分析 (Out-of-Time)

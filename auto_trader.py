@@ -1111,8 +1111,8 @@ def send_discord_notification(
     is_tier2 = (not is_tier1) and (len(bets) >= 2 or min_bet_odds <= 15.0)
     if is_tier1:
         tier_prefix = "👑 【Tier 1: 超高期待値スナイプ】"
-        tier_field_val = f"**👑 Tier 1（最優先・実弾推奨）**\n最大EV {max_bet_ev:.2f} (≧1.38) / OOT ROI 139.6%"
-        tier_note = "🔥 **実弾最優先 Tier 1 (最新OOT検証: 回収率139.6% / +154,600円 / 逆スジ1-4完全排除)**"
+        tier_field_val = f"**👑 Tier 1（最優先・実弾推奨）**\n最大EV {max_bet_ev:.2f} (≧1.38) / OOT ROI 164.3%"
+        tier_note = "🔥 **実弾最優先 Tier 1 (最新OOT検証: 回収率164.3% / +186,400円 / 3着条件付き補正＆逆スジ排除済)**"
         embed_color = 0xFFD700  # ゴールド
     elif is_tier2:
         tier_prefix = "⭐ 【Tier 2: 分散・中穴安定スナイプ】"
@@ -1491,6 +1491,14 @@ def calculate_dutching_bets(
     return bets
 
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+_RADAR_FILE_LOCK = threading.Lock()
+_EVAL_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="race_eval")
+_SETTLE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="race_settle")
+
+
 def export_radar_state(
     race_info: Dict[str, Any],
     ai_eval: Dict[str, Any],
@@ -1500,7 +1508,8 @@ def export_radar_state(
     all_odds: Optional[Dict[str, float]] = None,
     benter_probs_dict: Optional[Dict[str, float]] = None,
     bets: Optional[Dict[str, int]] = None,
-    bets_hit_focused: Optional[Dict[str, int]] = None
+    bets_hit_focused: Optional[Dict[str, int]] = None,
+    dutching_probs_dict: Optional[Dict[str, float]] = None
 ) -> None:
     """最新の推論・全評価状態を階層構造の current_radar.json に上書き出力"""
     try:
@@ -1583,10 +1592,11 @@ def export_radar_state(
 
         # 3. 的中特化 (Dutching) オッズリストの構築
         odds_hit_focused = []
-        if all_odds and benter_probs_dict:
+        hit_probs_src = dutching_probs_dict if dutching_probs_dict else benter_probs_dict
+        if all_odds and hit_probs_src:
             total_hit_bet = sum(bets_hit_focused.values()) if bets_hit_focused else 0
             candidate_hit = []
-            for combo, prob in benter_probs_dict.items():
+            for combo, prob in hit_probs_src.items():
                 o_val = all_odds.get(combo, 0.0)
                 ev_val = prob * o_val
                 rec_amt = bets_hit_focused.get(combo, 0) if bets_hit_focused else 0
@@ -1664,33 +1674,34 @@ def export_radar_state(
             'updated_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         }
 
-        # 1. 単体 current_radar.json に保存
-        with open(radar_path, 'w', encoding='utf-8') as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        with _RADAR_FILE_LOCK:
+            # 1. 単体 current_radar.json に保存
+            with open(radar_path, 'w', encoding='utf-8') as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
 
-        # 2. 複数レースストック recent_radars.json に保存（最大5件）
-        recent_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recent_radars.json')
-        recent_list = []
-        if os.path.exists(recent_path):
-            try:
-                with open(recent_path, 'r', encoding='utf-8') as rf:
-                    loaded = json.load(rf)
-                    if isinstance(loaded, list):
-                        recent_list = loaded
-            except Exception:
-                recent_list = []
+            # 2. 複数レースストック recent_radars.json に保存（最大5件）
+            recent_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recent_radars.json')
+            recent_list = []
+            if os.path.exists(recent_path):
+                try:
+                    with open(recent_path, 'r', encoding='utf-8') as rf:
+                        loaded = json.load(rf)
+                        if isinstance(loaded, list):
+                            recent_list = loaded
+                except Exception:
+                    recent_list = []
 
-        # 重複レースの除外（同一会場・レース番号の古い推論を更新）
-        current_race_key = f"{race_info.get('venue_name')}_{race_info.get('race_no')}"
-        recent_list = [
-            r for r in recent_list 
-            if f"{r.get('race', {}).get('venue_name', r.get('venue_name', ''))}_{r.get('race', {}).get('race_no', r.get('race_no', 0))}" != current_race_key
-        ]
-        recent_list.insert(0, payload)
-        recent_list = recent_list[:5]
+            # 重複レースの除外（同一会場・レース番号の古い推論を更新）
+            current_race_key = f"{race_info.get('venue_name')}_{race_info.get('race_no')}"
+            recent_list = [
+                r for r in recent_list 
+                if f"{r.get('race', {}).get('venue_name', r.get('venue_name', ''))}_{r.get('race', {}).get('race_no', r.get('race_no', 0))}" != current_race_key
+            ]
+            recent_list.insert(0, payload)
+            recent_list = recent_list[:5]
 
-        with open(recent_path, 'w', encoding='utf-8') as rf:
-            json.dump(recent_list, rf, ensure_ascii=False, indent=2)
+            with open(recent_path, 'w', encoding='utf-8') as rf:
+                json.dump(recent_list, rf, ensure_ascii=False, indent=2)
     except Exception as e:
         logger.debug(f"radar_state 出力例外: {e}")
 
@@ -1833,19 +1844,19 @@ def evaluate_race(
     eff_d2, eff_d3 = (0.70, 0.80) if is_regime_c else (cluster_d2, cluster_d3)
     if is_regime_a:
         sniper_go = True
-        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.65)"
-        hybrid_alpha = 0.65
+        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.80)"
+        hybrid_alpha = 0.80
     elif is_regime_b:
         sniper_go = True
-        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.50)"
-        hybrid_alpha = 0.50
+        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.70)"
+        hybrid_alpha = 0.70
     elif is_regime_c:
         sniper_go = True
         heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
         sniper_node = f"Regime C: 逆転スナイプ [{heads_str}→1号艇2着残し] (Overlay>=11%)"
         hybrid_alpha = 0.0
 
-    # 7. 会場クラスタ別 Benter 確率展開 & 条件付き2・真の3着ハイブリッド統合
+    # 7. 会場クラスタ別 Benter 確率展開 & 厳密Plackett-Luce 3段階条件付き残差ハイブリッド統合
     benter_probs, _, _ = calculate_benter_probs(
         p1_dict_residual,
         d2=eff_d2,
@@ -1858,22 +1869,40 @@ def evaluate_race(
         try:
             model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
             model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
-            sub_sum = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
-            p_sub = np.where(sub_sum > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_sum, 1e-9), 0.20)
-            init_sub = probs_to_init_scores(p_sub, clip_eps=1e-4)
+            boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+            syn_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
+            syn_by_b = {int(boats_arr[i]): float(syn_arr[i]) for i in range(len(boats_arr))}
+
+            sub_sum5 = float(sum(v for b, v in syn_by_b.items() if b >= 2))
+            p_sub5 = np.where(sub_sum5 > 0, syn_arr / max(sub_sum5, 1e-9), 1.0 / max(len(boats_arr) - 1, 1))
+            init_sub5 = probs_to_init_scores(p_sub5, clip_eps=1e-4)
             df_2 = prepare_features_for_model(df_feat, model_2nd)
             df_3 = prepare_features_for_model(df_feat, model_3rd)
-            p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub, -30, 30)))
-            p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_3, raw_score=True) + init_sub, -30, 30)))
-            boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+            raw_r2 = model_2nd.predict(df_2, raw_score=True)
+            raw_r3 = model_3rd.predict(df_3, raw_score=True)
+            p_c2 = 1.0 / (1.0 + np.exp(-np.clip(raw_r2 + init_sub5, -30, 30)))
             cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
-            cond3_d = {int(boats_arr[i]): max(float(p_c3[i]), 1e-9) for i in range(len(boats_arr))}
-            for b1, b2, b3 in itertools.permutations(boats_arr, 3):
-                c_key = f"{int(b1)}-{int(b2)}-{int(b3)}"
-                prob2_c = cond2_d[int(b2)] / sum(cond2_d[int(b)] for b in boats_arr if b != b1)
-                prob3_c = cond3_d[int(b3)] / sum(cond3_d[int(b)] for b in boats_arr if b != b1 and b != b2)
-                p_cond = float(p1_dict_residual.get(int(b1), 0.0)) * prob2_c * prob3_c
-                benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
+            raw_r3_d = {int(boats_arr[i]): float(raw_r3[i]) for i in range(len(boats_arr))}
+
+            # 1号艇1着時の3段階条件付き確率: 3着は {1, b2} を除いた残り4艇母集団でベースマージンを正規化
+            s_c2_b1 = sum(cond2_d[int(b)] for b in boats_arr if int(b) != 1)
+            for b2 in boats_arr:
+                b2_i = int(b2)
+                if b2_i == 1:
+                    continue
+                prob2_c = cond2_d[b2_i] / max(s_c2_b1, 1e-9)
+                rem4 = [int(b) for b in boats_arr if int(b) != 1 and int(b) != b2_i]
+                sub_sum4 = sum(syn_by_b[b] for b in rem4)
+                c3_post = {}
+                for b3_i in rem4:
+                    p_base3 = np.clip(syn_by_b[b3_i] / max(sub_sum4, 1e-9), 1e-4, 1.0 - 1e-4) if sub_sum4 > 0 else (1.0 / max(len(rem4), 1))
+                    z3 = np.log(p_base3 / (1.0 - p_base3)) + raw_r3_d[b3_i]
+                    c3_post[b3_i] = max(float(1.0 / (1.0 + np.exp(-np.clip(z3, -30, 30)))), 1e-9)
+                s_c3 = sum(c3_post.values())
+                for b3_i in rem4:
+                    c_key = f"1-{b2_i}-{b3_i}"
+                    p_cond = float(p1_dict_residual.get(1, 0.0)) * prob2_c * (c3_post[b3_i] / max(s_c3, 1e-9))
+                    benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
         except Exception as e:
             logger.warning(f"条件付き2・3着モデル統合フォールバック: {e}")
     
@@ -1896,22 +1925,34 @@ def evaluate_race(
                 try:
                     m2_h = lgb.Booster(model_file=MODEL_2ND_PATH)
                     m3_h = lgb.Booster(model_file=MODEL_3RD_PATH)
-                    sub_s = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
-                    p_s = np.where(sub_s > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_s, 1e-9), 0.20)
+                    b_arr = df_feat['boat_number'].to_numpy(dtype=int)
+                    s_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
+                    syn_m = {int(b_arr[i]): float(s_arr[i]) for i in range(len(b_arr))}
+                    sub_s = float(sum(v for b, v in syn_m.items() if b >= 2))
+                    p_s = np.where(sub_s > 0, s_arr / max(sub_s, 1e-9), 0.20)
                     in_s2 = probs_to_init_scores(p_s, clip_eps=1e-4)
                     df_2h = prepare_features_for_model(df_feat, m2_h)
                     df_3h = prepare_features_for_model(df_feat, m3_h)
                     pc2_h = 1.0 / (1.0 + np.exp(-np.clip(m2_h.predict(df_2h, raw_score=True) + in_s2, -30, 30)))
-                    pc3_h = 1.0 / (1.0 + np.exp(-np.clip(m3_h.predict(df_3h, raw_score=True) + in_s2, -30, 30)))
-                    b_arr = df_feat['boat_number'].to_numpy(dtype=int)
+                    raw3_h = m3_h.predict(df_3h, raw_score=True)
                     c2_map = {int(b_arr[i]): max(float(pc2_h[i]), 1e-9) for i in range(len(b_arr))}
-                    c3_map = {int(b_arr[i]): max(float(pc3_h[i]), 1e-9) for i in range(len(b_arr))}
-                    for b1, b2, b3 in itertools.permutations(b_arr, 3):
-                        if int(b1) == 1:
-                            ck = f"{int(b1)}-{int(b2)}-{int(b3)}"
-                            pr2 = c2_map[int(b2)] / sum(c2_map[int(b)] for b in b_arr if b != b1)
-                            pr3 = c3_map[int(b3)] / sum(c3_map[int(b)] for b in b_arr if b != b1 and b != b2)
-                            p_c = float(p1_dict_residual.get(1, 0.0)) * pr2 * pr3
+                    r3_map = {int(b_arr[i]): float(raw3_h[i]) for i in range(len(b_arr))}
+                    s2_tot = sum(c2_map[int(b)] for b in b_arr if int(b) != 1)
+                    for b2 in b_arr:
+                        b2_i = int(b2)
+                        if b2_i == 1:
+                            continue
+                        pr2 = c2_map[b2_i] / max(s2_tot, 1e-9)
+                        rem4 = [int(b) for b in b_arr if int(b) != 1 and int(b) != b2_i]
+                        s4_tot = sum(syn_m[b] for b in rem4)
+                        c3_p = {}
+                        for b3_i in rem4:
+                            pb3 = np.clip(syn_m[b3_i] / max(s4_tot, 1e-9), 1e-4, 1.0 - 1e-4) if s4_tot > 0 else 0.25
+                            c3_p[b3_i] = max(float(1.0 / (1.0 + np.exp(-np.clip(np.log(pb3 / (1.0 - pb3)) + r3_map[b3_i], -30, 30)))), 1e-9)
+                        s3_tot = sum(c3_p.values())
+                        for b3_i in rem4:
+                            ck = f"1-{b2_i}-{b3_i}"
+                            p_c = float(p1_dict_residual.get(1, 0.0)) * pr2 * (c3_p[b3_i] / max(s3_tot, 1e-9))
                             dutching_probs_dict[ck] = 0.4 * dutching_probs_dict.get(ck, 0.0) + 0.6 * p_c
                 except Exception:
                     pass
@@ -2014,7 +2055,8 @@ def evaluate_race(
         all_odds=all_odds,
         benter_probs_dict=benter_probs_dict,
         bets=bets if is_investment_go else {},
-        bets_hit_focused=bets_hit_focused
+        bets_hit_focused=bets_hit_focused,
+        dutching_probs_dict=dutching_probs_dict
     )
 
     # 11.5 【全レース蓄積】的中特化（ダッチング）データを専用DBテーブルへ常時保存
@@ -2034,7 +2076,7 @@ def evaluate_race(
                 cluster_name=cluster_name,
                 status=status,
                 bets=bets_hit_focused,
-                benter_probs=benter_probs_dict,
+                benter_probs=dutching_probs_dict,
                 all_odds=all_odds,
                 target_cum_prob=0.50,
                 is_gogo_lamp=is_gogo_lamp,
@@ -2623,18 +2665,18 @@ def evaluate_mock_race(
     hybrid_alpha = 0.0
     if is_regime_a:
         sniper_go = True
-        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.65)"
-        hybrid_alpha = 0.65
+        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.80)"
+        hybrid_alpha = 0.80
     elif is_regime_b:
         sniper_go = True
-        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.50)"
-        hybrid_alpha = 0.50
+        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.70)"
+        hybrid_alpha = 0.70
     elif is_regime_c:
         sniper_go = True
         heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
         sniper_node = f"Regime C: 逆転スナイプ [{heads_str}→1号艇2着残し] (Overlay>=11%)" 
     
-    # Benter 展開 & 条件付き2・真の3着ハイブリッド統合
+    # Benter 展開 & 厳密Plackett-Luce 3段階条件付き残差ハイブリッド統合
     eff_d2, eff_d3 = (0.70, 0.80) if is_regime_c else (cluster_d2, cluster_d3)
     benter_probs, _, _ = calculate_benter_probs(
         p1_dict_residual,
@@ -2648,22 +2690,36 @@ def evaluate_mock_race(
         try:
             model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
             model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
-            sub_sum = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
-            p_sub = np.where(sub_sum > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_sum, 1e-9), 0.20)
-            init_sub = probs_to_init_scores(p_sub, clip_eps=1e-4)
+            boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+            syn_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
+            syn_by_b = {int(boats_arr[i]): float(syn_arr[i]) for i in range(len(boats_arr))}
+            sub_sum5 = float(sum(v for b, v in syn_by_b.items() if b >= 2))
+            p_sub5 = np.where(sub_sum5 > 0, syn_arr / max(sub_sum5, 1e-9), 0.20)
+            init_sub5 = probs_to_init_scores(p_sub5, clip_eps=1e-4)
             df_2 = prepare_features_for_model(df_feat, model_2nd)
             df_3 = prepare_features_for_model(df_feat, model_3rd)
-            p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub, -30, 30)))
-            p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_3, raw_score=True) + init_sub, -30, 30)))
-            boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+            p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub5, -30, 30)))
+            raw_r3 = model_3rd.predict(df_3, raw_score=True)
             cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
-            cond3_d = {int(boats_arr[i]): max(float(p_c3[i]), 1e-9) for i in range(len(boats_arr))}
-            for b1, b2, b3 in itertools.permutations(boats_arr, 3):
-                c_key = f"{int(b1)}-{int(b2)}-{int(b3)}"
-                prob2_c = cond2_d[int(b2)] / sum(cond2_d[int(b)] for b in boats_arr if b != b1)
-                prob3_c = cond3_d[int(b3)] / sum(cond3_d[int(b)] for b in boats_arr if b != b1 and b != b2)
-                p_cond = float(p1_dict_residual.get(int(b1), 0.0)) * prob2_c * prob3_c
-                benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
+            raw_r3_d = {int(boats_arr[i]): float(raw_r3[i]) for i in range(len(boats_arr))}
+            s_c2_b1 = sum(cond2_d[int(b)] for b in boats_arr if int(b) != 1)
+            for b2 in boats_arr:
+                b2_i = int(b2)
+                if b2_i == 1:
+                    continue
+                prob2_c = cond2_d[b2_i] / max(s_c2_b1, 1e-9)
+                rem4 = [int(b) for b in boats_arr if int(b) != 1 and int(b) != b2_i]
+                sub_sum4 = sum(syn_by_b[b] for b in rem4)
+                c3_post = {}
+                for b3_i in rem4:
+                    p_base3 = np.clip(syn_by_b[b3_i] / max(sub_sum4, 1e-9), 1e-4, 1.0 - 1e-4) if sub_sum4 > 0 else 0.25
+                    z3 = np.log(p_base3 / (1.0 - p_base3)) + raw_r3_d[b3_i]
+                    c3_post[b3_i] = max(float(1.0 / (1.0 + np.exp(-np.clip(z3, -30, 30)))), 1e-9)
+                s_c3 = sum(c3_post.values())
+                for b3_i in rem4:
+                    c_key = f"1-{b2_i}-{b3_i}"
+                    p_cond = float(p1_dict_residual.get(1, 0.0)) * prob2_c * (c3_post[b3_i] / max(s_c3, 1e-9))
+                    benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
         except Exception:
             pass
     
@@ -2978,9 +3034,12 @@ def register_daily_schedules(
                 
             trigger_time_str = trigger_dt.strftime("%H:%M")
             
-            # ジョブ登録 (タグ: 'race_eval')
+            # ジョブ登録 (タグ: 'race_eval' - 複数場の同一締切時刻重なりや精算処理による遅延を防ぐため非同期スレッドプールで即時実行)
+            def _dispatch_eval(**kw):
+                _EVAL_EXECUTOR.submit(evaluate_race, **kw)
+
             schedule.every().day.at(trigger_time_str).do(
-                evaluate_race,
+                _dispatch_eval,
                 date_str=today_str,
                 venue_code=vcode,
                 venue_name=vname,
@@ -3032,7 +3091,7 @@ def run_worker_loop(
     except Exception as e:
         logger.warning(f"起動時レース結果精算例外: {e}")
     
-    # 毎朝 08:00 に翌日/当日の全場スケジュールを自動リフレッシュ登録 & 展示タイム同期
+    # 毎朝 08:00 に翌日/当日の全場スケジュールを自動リフレッシュ登録 & 展示タイム同期 (08:15 に万一のネットワーク失敗時フォールバック再試行)
     schedule.every().day.at("08:00").do(
         register_daily_schedules,
         bankroll=bankroll,
@@ -3040,6 +3099,11 @@ def run_worker_loop(
         webhook_url=webhook_url,
         dry_run=dry_run
     )
+    def _retry_schedule_if_empty():
+        if not schedule.get_jobs('race_eval'):
+            logger.warning("⚠️ 08:00時点でスケジュールが未登録のため、08:15フォールバック再登録を実行します...")
+            register_daily_schedules(bankroll=bankroll, gatekeeper_th=gatekeeper_th, webhook_url=webhook_url, dry_run=dry_run)
+    schedule.every().day.at("08:15").do(_retry_schedule_if_empty).tag('schedule_retry')
     schedule.every().day.at("08:00").do(
         db_manager.sync_recent_exhibitions,
         days=10
@@ -3057,8 +3121,8 @@ def run_worker_loop(
         schedule.every().monday.at("03:00").do(safe_update_masters).tag('weekly_master_update')
         logger.info("📅 週次マスタ自動更新ジョブを登録しました: 毎週月曜 03:00 実行")
 
-    # 10分ごとに未確定レースの結果を取得・的中判定・収支更新
-    schedule.every(10).minutes.do(settle_race_results).tag('settlement')
+    # 10分ごとに未確定レースの結果を取得・的中判定・収支更新 (締切5分前の推論スレッドを一切ブロックしないよう専用スレッドで実行)
+    schedule.every(10).minutes.do(lambda: _SETTLE_EXECUTOR.submit(settle_race_results)).tag('settlement')
     
     logger.info("⏳ 待機ループ開始... (Ctrl+C で停止)")
     try:

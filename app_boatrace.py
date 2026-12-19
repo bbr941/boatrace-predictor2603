@@ -2172,12 +2172,12 @@ else:
         hybrid_alpha = 0.0
         if is_regime_a:
             sniper_go = True
-            sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.65)"
-            hybrid_alpha = 0.65
+            sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.80)"
+            hybrid_alpha = 0.80
         elif is_regime_b:
             sniper_go = True
-            sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.50)"
-            hybrid_alpha = 0.50
+            sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.70)"
+            hybrid_alpha = 0.70
         elif is_regime_c:
             sniper_go = True
             heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
@@ -2215,22 +2215,36 @@ else:
             try:
                 model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
                 model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
-                sub_sum = float(df_feat.loc[df_feat['boat_number'] >= 2, 'syn_win_rate'].sum())
-                p_sub = np.where(sub_sum > 0, df_feat['syn_win_rate'].to_numpy() / max(sub_sum, 1e-9), 0.20)
-                init_sub = probs_to_init_scores(p_sub, clip_eps=1e-4)
+                boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+                syn_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
+                syn_by_b = {int(boats_arr[i]): float(syn_arr[i]) for i in range(len(boats_arr))}
+                sub_sum5 = float(sum(v for b, v in syn_by_b.items() if b >= 2))
+                p_sub5 = np.where(sub_sum5 > 0, syn_arr / max(sub_sum5, 1e-9), 0.20)
+                init_sub5 = probs_to_init_scores(p_sub5, clip_eps=1e-4)
                 df_2 = prepare_features_for_model(df_feat, model_2nd)
                 df_3 = prepare_features_for_model(df_feat, model_3rd)
-                p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub, -30, 30)))
-                p_c3 = 1.0 / (1.0 + np.exp(-np.clip(model_3rd.predict(df_3, raw_score=True) + init_sub, -30, 30)))
-                boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+                p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub5, -30, 30)))
+                raw_r3 = model_3rd.predict(df_3, raw_score=True)
                 cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
-                cond3_d = {int(boats_arr[i]): max(float(p_c3[i]), 1e-9) for i in range(len(boats_arr))}
-                for b1, b2, b3 in itertools.permutations(boats_arr, 3):
-                    c_key = f"{int(b1)}-{int(b2)}-{int(b3)}"
-                    prob2_c = cond2_d[int(b2)] / sum(cond2_d[int(b)] for b in boats_arr if b != b1)
-                    prob3_c = cond3_d[int(b3)] / sum(cond3_d[int(b)] for b in boats_arr if b != b1 and b != b2)
-                    p_cond = float(p1_dict_residual.get(int(b1), 0.0)) * prob2_c * prob3_c
-                    benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
+                raw_r3_d = {int(boats_arr[i]): float(raw_r3[i]) for i in range(len(boats_arr))}
+                s_c2_b1 = sum(cond2_d[int(b)] for b in boats_arr if int(b) != 1)
+                for b2 in boats_arr:
+                    b2_i = int(b2)
+                    if b2_i == 1:
+                        continue
+                    prob2_c = cond2_d[b2_i] / max(s_c2_b1, 1e-9)
+                    rem4 = [int(b) for b in boats_arr if int(b) != 1 and int(b) != b2_i]
+                    sub_sum4 = sum(syn_by_b[b] for b in rem4)
+                    c3_post = {}
+                    for b3_i in rem4:
+                        p_base3 = np.clip(syn_by_b[b3_i] / max(sub_sum4, 1e-9), 1e-4, 1.0 - 1e-4) if sub_sum4 > 0 else 0.25
+                        z3 = np.log(p_base3 / (1.0 - p_base3)) + raw_r3_d[b3_i]
+                        c3_post[b3_i] = max(float(1.0 / (1.0 + np.exp(-np.clip(z3, -30, 30)))), 1e-9)
+                    s_c3 = sum(c3_post.values())
+                    for b3_i in rem4:
+                        c_key = f"1-{b2_i}-{b3_i}"
+                        p_cond = float(p1_dict_residual.get(1, 0.0)) * prob2_c * (c3_post[b3_i] / max(s_c3, 1e-9))
+                        benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
             except Exception:
                 pass
 
