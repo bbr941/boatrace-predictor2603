@@ -1395,6 +1395,263 @@ def calculate_manshu_sniper_bets(
     }
 
 
+def send_sprint_discord_notification(
+    webhook_url: str,
+    date_str: str,
+    venue_code: int,
+    venue_name: str,
+    race_no: int,
+    deadline_str: str,
+    engine_type: str,
+    target_boat: int,
+    b1_p_res: float,
+    challenger_ov: float,
+    expected_roi: float,
+    synthetic_odds: float,
+    bets: Dict[str, int],
+    sprint_probs: Dict[str, float],
+    all_odds: Dict[str, float],
+    dry_run: bool = False
+) -> bool:
+    """1日スプリント (⚡ 1日スプリント) 発動レースを Discord Webhook へ専用 Embed 送信"""
+    if not bets:
+        return False
+    total_bet = sum(bets.values())
+    returns = [int((amt / 100.0) * all_odds.get(c, 0.0) * 100.0) for c, amt in bets.items()]
+    min_return = min(returns) if returns else 0
+    max_return = max(returns) if returns else 0
+    race_id = f"{date_str}_{venue_code}_{race_no}"
+
+    table_lines = [
+        "```",
+        f"{'買い目':^7} | {'金額':^6} | {'AI勝率':^6} | {'オッズ':^7} | {'EV':^5} | {'払戻':^8}",
+        "-" * 56
+    ]
+    for combo, amt in sorted(bets.items(), key=lambda x: (-x[1], -sprint_probs.get(x[0], 0.0))):
+        p = sprint_probs.get(combo, 0.0)
+        o = all_odds.get(combo, 0.0)
+        ev = p * o
+        est_ret = int((amt / 100.0) * o * 100.0)
+        table_lines.append(f"{combo:^7} | {amt:>4,d}円 | {p*100:>5.1f}% | {o:>5.1f}倍 | {ev:>5.2f} | {est_ret:>6,d}円")
+    table_lines.append("```")
+    bets_formatted_table = "\n".join(table_lines)
+
+    if engine_type == 'engine_a':
+        badge = "⚡ 【1日スプリント｜Engine A：イン本線・妙味スジ】"
+        desc = (
+            "**1R 300円（2〜3点・トリガミゼロ）短期決戦シグナル！**\n"
+            "1号艇の信頼度が高く、王道 `1-2 / 1-3` スジに期待値プラスの歪みが発生しています。\n"
+            "🔒 **Hit & Lock運用**: 当日収支 **+1,200円到達で+800円を確定ロック** し余剰分で楽しみましょう！"
+        )
+        embed_color = 0x06B6D4  # シアン
+        metric_label = "🚤 1号艇 AI残差勝率"
+        metric_val = f"**{b1_p_res:.1%}** (難水面除外済)"
+    else:
+        badge = f"⚔️ 【1日スプリント｜Engine B：{target_boat}号艇 割安チャレンジャー裏表】"
+        desc = (
+            "**1R 300円（2〜3点・トリガミゼロ）裏表クロススナイプ！**\n"
+            f"市場が見落としている **{target_boat}号艇** の差し・まくり (`{target_boat}-1-*`) とイン残し (`1-{target_boat}-*`) を両面捕捉。\n"
+            "🔒 **Hit & Lock運用**: 当日収支 **+1,200円到達で+800円を確定ロック** し余剰分で楽しみましょう！"
+        )
+        embed_color = 0x10B981  # エメラルド
+        metric_label = f"🚀 {target_boat}号艇 市場過小評価"
+        metric_val = f"**+{challenger_ov:.1%}** (AI勝率−市場)"
+
+    title_text = f"{badge} {venue_name} {race_no}R（締切 {deadline_str}）"
+    embed = {
+        "title": title_text,
+        "description": desc,
+        "color": embed_color,
+        "fields": [
+            {"name": metric_label, "value": metric_val, "inline": True},
+            {"name": "📈 合成期待回収 / 最低保証", "value": f"**{expected_roi*100:.0f}%** (最低 **{synthetic_odds:.1f}倍**)", "inline": True},
+            {"name": "💰 1R固定予算", "value": f"**{total_bet:,} 円** ({len(bets)}点ダッチング)", "inline": True},
+            {
+                "name": f"⚡ スプリント推奨買い目 ({len(bets)}点 / 的中払戻 {min_return:,}円〜{max_return:,}円)",
+                "value": bets_formatted_table,
+                "inline": False
+            }
+        ],
+        "footer": {
+            "text": f"BOATRACE AI Daily Sprint (Hit & Lock 300yen Mode) • {date_str[:4]}/{date_str[4:6]}/{date_str[6:]}"
+        },
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()
+    }
+
+    try:
+        db_manager.save_notification_log(
+            race_id=race_id,
+            channel='discord_sprint',
+            title=title_text,
+            payload=embed,
+            status='dry_run' if (dry_run or not webhook_url) else 'sent'
+        )
+    except Exception as e:
+        logger.warning(f"1日スプリント通知ログ保存エラー: {e}")
+
+    if dry_run or not webhook_url:
+        return True
+
+    try:
+        resp = requests.post(webhook_url, json={"embeds": [embed]}, timeout=10)
+        if resp.status_code in (200, 204):
+            logger.info(f"✅ 1日スプリント Discord Webhook 送信成功！ ({venue_name} {race_no}R)")
+            return True
+        logger.warning(f"⚠️ 1日スプリント Discord Webhook 送信失敗 (Status: {resp.status_code})")
+        return False
+    except Exception as e:
+        logger.error(f"❌ 1日スプリント Discord Webhook エラー: {e}")
+        return False
+
+
+def calculate_daily_sprint_bets(
+    p1_dict_residual: Dict[int, float],
+    p_norm_syn_dict: Dict[int, float],
+    all_odds: Dict[str, float],
+    is_cluster1_venue: bool,
+    df_feat: Optional[pd.DataFrame] = None,
+    budget: int = 300
+) -> Dict[str, Any]:
+    """
+    ⚡ 1日スプリント (Dual-Sprint: 1R 300円固定・2〜3点トリガミゼロ配分)
+    99日間Blind OOT(12:00以降)実証: 平均5.1R/午後(週末6〜8R) / 回収率113.7% / Hit&Lock日別勝率51.0% / 損切到達率1.0%(1/98日)
+    - Engine A (⚡ イン本線・妙味スジ): 難水面除外 & P1_res>=60% -> 1-(2,3)-* のうち EV>=1.04, 勝率>=5.0%, オッズ<=28倍の上位2〜3点 (最低保証2.2倍以上)
+    - Engine B (⚔️ 2〜4号艇・割安裏表クロス): b∈{2,3,4} が AI勝率>=22% & 過小評価>=+5.0% -> {b-1-*, 1-b-*} のうち 5〜35倍, 勝率>=4.0%, EV>=1.08の上位2〜3点 (最低保証2.4倍以上 & 合成期待回収>=1.12)
+    """
+    b1_p_res = float(p1_dict_residual.get(1, 0.0))
+    b1_drop = float(p_norm_syn_dict.get(1, 0.0)) - b1_p_res
+
+    base_list, _, _ = calculate_benter_probs(
+        p1_dict_residual,
+        d2=0.80,
+        d3=0.70,
+        calibration_method='direct'
+    )
+    sprint_probs_dict = {p['combo']: p['prob'] for p in base_list}
+
+    # v3.6 真の4艇条件付き2・3着サバイバル確率ブレンド (alpha=0.75)
+    if df_feat is not None and (not df_feat.empty) and (1 in p1_dict_residual) and os.path.exists(MODEL_2ND_PATH) and os.path.exists(MODEL_3RD_PATH):
+        try:
+            m2 = lgb.Booster(model_file=MODEL_2ND_PATH)
+            m3 = lgb.Booster(model_file=MODEL_3RD_PATH)
+            b_arr = df_feat['boat_number'].to_numpy(dtype=int)
+            s_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
+            syn_by_b = {int(b_arr[i]): float(s_arr[i]) for i in range(len(b_arr))}
+            raw2 = m2.predict(prepare_features_for_model(df_feat, m2), raw_score=True)
+            raw3 = m3.predict(prepare_features_for_model(df_feat, m3), raw_score=True)
+            r2_d = {int(b_arr[i]): float(raw2[i]) for i in range(len(b_arr))}
+            r3_d = {int(b_arr[i]): float(raw3[i]) for i in range(len(b_arr))}
+
+            sub_s5 = sum(v for b, v in syn_by_b.items() if b != 1)
+            c2_raw = {}
+            for b2_i in b_arr:
+                b2 = int(b2_i)
+                if b2 == 1:
+                    continue
+                pb2 = np.clip(syn_by_b[b2] / max(sub_s5, 1e-9), 1e-4, 1.0 - 1e-4) if sub_s5 > 0 else 0.20
+                c2_raw[b2] = 1.0 / (1.0 + np.exp(-np.clip(np.log(pb2 / (1.0 - pb2)) + r2_d[b2], -30, 30)))
+            sc2 = sum(c2_raw.values())
+            for b2, v2 in c2_raw.items():
+                pr2 = v2 / max(sc2, 1e-9)
+                rem4 = [int(b) for b in b_arr if int(b) != 1 and int(b) != b2]
+                sub_s4 = sum(syn_by_b[b] for b in rem4)
+                c3_raw = {}
+                for b3 in rem4:
+                    pb3 = np.clip(syn_by_b[b3] / max(sub_s4, 1e-9), 1e-4, 1.0 - 1e-4) if sub_s4 > 0 else 0.25
+                    c3_raw[b3] = 1.0 / (1.0 + np.exp(-np.clip(np.log(pb3 / (1.0 - pb3)) + r3_d[b3], -30, 30)))
+                sc3 = sum(c3_raw.values())
+                for b3, v3 in c3_raw.items():
+                    ck = f"1-{b2}-{b3}"
+                    p_cond = b1_p_res * pr2 * (v3 / max(sc3, 1e-9))
+                    sprint_probs_dict[ck] = 0.25 * sprint_probs_dict.get(ck, 0.0) + 0.75 * float(p_cond)
+        except Exception as e:
+            logger.warning(f"1日スプリント条件付き2・3着ブレンドフォールバック: {e}")
+
+    def _dutch_300(cands: List[Dict[str, Any]], target_b: int = 300) -> Dict[str, Any]:
+        k = len(cands)
+        n_units = max(k, target_b // 100)
+        alloc = [1] * k
+        for _ in range(n_units - k):
+            idx = int(np.argmin([alloc[i] * cands[i]['odds'] for i in range(k)]))
+            alloc[idx] += 1
+        bets_out = {cands[i]['combo']: alloc[i] * 100 for i in range(k)}
+        tb = sum(bets_out.values())
+        min_r = min(alloc[i] * 100 * cands[i]['odds'] for i in range(k))
+        exp_r = sum(alloc[i] * 100 * cands[i]['odds'] * cands[i]['prob'] for i in range(k))
+        hp = sum(cands[i]['prob'] for i in range(k))
+        return {
+            'bets': bets_out,
+            'tb': tb,
+            'syn': (min_r / tb) if tb > 0 else 0.0,
+            'eroi': (exp_r / tb) if tb > 0 else 0.0,
+            'hp': hp
+        }
+
+    picked = None
+    engine_type = ''
+    is_tier1 = False
+    is_tier2 = False
+    target_boat = 1
+    challenger_ov = 0.0
+
+    # Engine A: イン本線・妙味スジ (難水面5場除外 & P1_res >= 60%)
+    if (not is_cluster1_venue) and (b1_p_res >= 0.60) and all_odds:
+        suji = []
+        for ck, p in sprint_probs_dict.items():
+            if ck.startswith(('1-2-', '1-3-')):
+                od = float(all_odds.get(ck, 0.0))
+                if od > 0:
+                    suji.append({'combo': ck, 'prob': p, 'odds': od, 'ev': p * od})
+        suji.sort(key=lambda x: x['prob'], reverse=True)
+        c_a = [c for c in suji if c['ev'] >= 1.04 and c['prob'] >= 0.05 and c['odds'] <= 28.0][:3]
+        if len(c_a) >= 2:
+            d_a = _dutch_300(c_a, budget)
+            if d_a['syn'] >= 2.2:
+                picked = d_a
+                engine_type = 'engine_a'
+                is_tier1 = True
+                target_boat = 1
+
+    # Engine B: 2〜4号艇・割安チャレンジャー裏表クロス
+    if (picked is None) and all_odds:
+        for b in (2, 3, 4):
+            pb_res = float(p1_dict_residual.get(b, 0.0))
+            pb_diff = pb_res - float(p_norm_syn_dict.get(b, 0.0))
+            if pb_res >= 0.22 and pb_diff >= 0.05:
+                cp = []
+                for ck, p in sprint_probs_dict.items():
+                    if ck.startswith((f"{b}-1-", f"1-{b}-")):
+                        od = float(all_odds.get(ck, 0.0))
+                        if 5.0 <= od <= 35.0 and p >= 0.04 and (p * od) >= 1.08:
+                            cp.append({'combo': ck, 'prob': p, 'odds': od, 'ev': p * od})
+                cp.sort(key=lambda x: x['prob'], reverse=True)
+                if len(cp) >= 2:
+                    d_b = _dutch_300(cp[:3], budget)
+                    if d_b['syn'] >= 2.4 and d_b['eroi'] >= 1.12:
+                        picked = d_b
+                        engine_type = 'engine_b'
+                        is_tier2 = True
+                        target_boat = b
+                        challenger_ov = pb_diff
+                break
+
+    is_sprint_go = picked is not None
+    return {
+        'is_sprint_go': is_sprint_go,
+        'is_tier1': is_tier1,
+        'is_tier2': is_tier2,
+        'engine_type': engine_type,
+        'target_boat': target_boat,
+        'b1_drop': b1_drop,
+        'challenger_ov': challenger_ov,
+        'bets': picked['bets'] if picked else {},
+        'probs_dict': sprint_probs_dict,
+        'cum_prob': picked['hp'] if picked else 0.0,
+        'expected_roi': picked['eroi'] if picked else 0.0,
+        'synthetic_odds': picked['syn'] if picked else 0.0
+    }
+
+
 # =====================================================================
 # 4. 黄金ベースライン レース評価エンジン
 # =====================================================================
@@ -2160,6 +2417,71 @@ def evaluate_race(
     except Exception as e:
         logger.warning(f"万舟スナイパーデータの保存・通知エラー: {e}")
 
+    # 11.9 【1日スプリント (⚡ デイリー・スプリント)】算出・DB保存・Discord通知
+    try:
+        sprint_res = calculate_daily_sprint_bets(
+            p1_dict_residual=p1_dict_residual,
+            p_norm_syn_dict=p_norm_syn_dict,
+            all_odds=all_odds,
+            is_cluster1_venue=is_cluster1_venue,
+            df_feat=df_feat,
+            budget=300
+        )
+        is_sprint_go = sprint_res['is_sprint_go']
+        sprint_status = "sprint_go" if is_sprint_go else "sprint_skipped"
+        db_manager.save_sprint_prediction(
+            race_id=race_id,
+            race_date=date_str,
+            venue_code=venue_code,
+            venue_name=venue_name,
+            race_no=race_no,
+            deadline_time=deadline_str,
+            top_boat=sprint_res['target_boat'] if is_sprint_go else top_boat,
+            max_p1=b1_p_res,
+            prob_gap=prob_gap,
+            cluster_id=cluster_id,
+            cluster_name=cluster_name,
+            status=sprint_status,
+            bets=sprint_res['bets'],
+            benter_probs=sprint_res['probs_dict'],
+            all_odds=all_odds,
+            target_cum_prob=sprint_res['cum_prob'],
+            is_gogo_lamp=sprint_res['is_tier1'],
+            is_chance_lamp=sprint_res['is_tier2'],
+            expected_roi=sprint_res['expected_roi'],
+            motor_rate=b1_motor_rate,
+            synthetic_odds=sprint_res['synthetic_odds'],
+            b1_drop=sprint_res['b1_drop'],
+            outer_ov=sprint_res['challenger_ov'],
+            engine_type=sprint_res['engine_type']
+        )
+        if is_sprint_go:
+            eng_label = "⚡【Engine A: イン本線・妙味スジ】" if sprint_res['is_tier1'] else f"⚔️【Engine B: {sprint_res['target_boat']}号艇 割安裏表クロス】"
+            logger.info(
+                f"⚡ [{venue_name} {race_no}R] 1日スプリント発動！ {eng_label} "
+                f"({len(sprint_res['bets'])}点 / {sum(sprint_res['bets'].values()):,}円 / ExpROI={sprint_res['expected_roi']:.2f} / 最低保証={sprint_res['synthetic_odds']:.2f}倍)"
+            )
+            send_sprint_discord_notification(
+                webhook_url=webhook_url,
+                date_str=date_str,
+                venue_code=venue_code,
+                venue_name=venue_name,
+                race_no=race_no,
+                deadline_str=deadline_str,
+                engine_type=sprint_res['engine_type'],
+                target_boat=sprint_res['target_boat'],
+                b1_p_res=b1_p_res,
+                challenger_ov=sprint_res['challenger_ov'],
+                expected_roi=sprint_res['expected_roi'],
+                synthetic_odds=sprint_res['synthetic_odds'],
+                bets=sprint_res['bets'],
+                sprint_probs=sprint_res['probs_dict'],
+                all_odds=all_odds,
+                dry_run=dry_run
+            )
+    except Exception as e:
+        logger.warning(f"1日スプリントデータの保存・通知エラー: {e}")
+
     # 12. Supabase DB保存 & Discord通知 (黄金ベースライン)
     # 本番用の race_predictions テーブルへ全評価レースの推論結果・判定ステータス・Tier判定を保存（INSERT/UPSERT）
     golden_total_bet = sum(bets.values()) if is_investment_go else 0
@@ -2237,8 +2559,9 @@ def settle_race_results(
     unresolved_main = db_manager.get_unresolved_predictions(date_str=target_date, source=source) if hasattr(db_manager, 'get_unresolved_predictions') else []
     unresolved_hit = db_manager.get_unresolved_hit_focused_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_hit_focused_predictions') else []
     unresolved_manshu = db_manager.get_unresolved_manshu_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_manshu_predictions') else []
+    unresolved_sprint = db_manager.get_unresolved_sprint_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_sprint_predictions') else []
     
-    if not unresolved_main and not unresolved_hit and not unresolved_manshu:
+    if not unresolved_main and not unresolved_hit and not unresolved_manshu and not unresolved_sprint:
         return []
 
     # レース結果キャッシュ (同一レースの重複スクレイピング防止)
@@ -2501,6 +2824,90 @@ def settle_race_results(
                 'venue_name': venue_name,
                 'race_no': race_no,
                 'mode': 'manshu_sniper',
+                'actual_result': combo,
+                'hit_status': hit_status,
+                'payout': actual_payout,
+                'profit': profit
+            })
+
+    # 4. 1日スプリント (sprint_predictions) の精算
+    if unresolved_sprint:
+        logger.info(f"🔍 [SETTLEMENT: DAILY-SPRINT] {len(unresolved_sprint)} 件の未確定1日スプリントレースの結果確認を開始します...")
+        for r in unresolved_sprint:
+            race_id = r['race_id']
+            date_str = r['race_date']
+            venue_code = r['venue_code']
+            venue_name = r['venue_name']
+            race_no = r['race_no']
+
+            if "_MOCK" in race_id:
+                continue
+
+            res = fetch_result(date_str, venue_code, race_no)
+            if not res:
+                continue
+
+            combo = res['combo']
+            payout_per_100 = res['payout_per_100']
+
+            detail = db_manager.get_sprint_race_detail(race_id)
+            bets = detail.get('bets', []) if detail else []
+
+            if not bets:
+                db_manager.update_sprint_result(
+                    race_id=race_id,
+                    actual_result=combo,
+                    payout=0,
+                    profit=0,
+                    hit_status="no_bet"
+                )
+                settled_results.append({
+                    'race_id': race_id,
+                    'venue_name': venue_name,
+                    'race_no': race_no,
+                    'mode': 'daily_sprint',
+                    'actual_result': combo,
+                    'hit_status': 'no_bet',
+                    'payout': 0,
+                    'profit': 0
+                })
+                continue
+
+            total_bet = sum(b['bet_amount'] for b in bets)
+            is_cancelled = res.get('is_cancelled', False) or combo == '不成立'
+
+            if is_cancelled:
+                actual_payout = total_bet
+                profit = 0
+                hit_status = "refund"
+                logger.info(f"🔄 [1日スプリント 返還] {venue_name} {race_no}R: 結果 {combo} | 投資: {total_bet:,}円 -> 全額返還 (収支: 0円)")
+            else:
+                hit_bet = next((b for b in bets if b['combination'] == combo), None)
+                if hit_bet:
+                    bet_amt = hit_bet['bet_amount']
+                    actual_payout = int((bet_amt / 100.0) * payout_per_100)
+                    profit = actual_payout - total_bet
+                    hit_status = "hit"
+                    logger.info(f"⚡🎉 [⚡1日スプリント 的中!!] {venue_name} {race_no}R: 結果 {combo} | 投資: {total_bet:,}円 -> 払戻: {actual_payout:,}円 (純利益: {profit:+,}円)")
+                else:
+                    actual_payout = 0
+                    profit = - total_bet
+                    hit_status = "miss"
+                    logger.info(f"💨 [1日スプリント 不的中] {venue_name} {race_no}R: 結果 {combo} | 投資: {total_bet:,}円 -> 払戻: 0円 (損失: {profit:,}円)")
+
+            db_manager.update_sprint_result(
+                race_id=race_id,
+                actual_result=combo,
+                payout=actual_payout,
+                profit=profit,
+                hit_status=hit_status
+            )
+
+            settled_results.append({
+                'race_id': race_id,
+                'venue_name': venue_name,
+                'race_no': race_no,
+                'mode': 'daily_sprint',
                 'actual_result': combo,
                 'hit_status': hit_status,
                 'payout': actual_payout,

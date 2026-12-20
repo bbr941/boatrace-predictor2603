@@ -80,12 +80,20 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                   {race.venue_name} {race.race_no}R
                 </h3>
                 <span className="text-xs px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 font-mono border border-blue-500/30">
-                  {mode === 'hit_focused' ? '🎯 的中特化' : mode === 'manshu_sniper' ? '💣 万舟スナイパー' : '👑 黄金ベースライン'}
+                  {mode === 'hit_focused'
+                    ? '🎯 的中特化'
+                    : mode === 'daily_sprint'
+                    ? '⚡ 1日スプリント'
+                    : mode === 'manshu_sniper'
+                    ? '💣 万舟スナイパー'
+                    : '👑 黄金ベースライン'}
                 </span>
                 {isGogo ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-black italic bg-gradient-to-r from-pink-600 to-purple-600 text-white border border-pink-400 shadow-[0_0_8px_rgba(236,72,153,0.8)] animate-pulse">
                     {mode === 'manshu_sniper'
                       ? '🔥 激熱万舟 (回収443%)'
+                      : mode === 'daily_sprint'
+                      ? '⚡ Engine A (イン妙味スジ・300円)'
                       : mode === 'golden_baseline'
                       ? '👑 Tier 1 (超高EV・回収164%)'
                       : '🎰 GOGO! (110%)'}
@@ -95,6 +103,8 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                     <Star className="w-2.5 h-2.5 fill-slate-950 text-slate-950" />
                     {mode === 'manshu_sniper'
                       ? '💣 万舟好機 (回収243%)'
+                      : mode === 'daily_sprint'
+                      ? '⚔️ Engine B (割安裏表・300円)'
                       : mode === 'golden_baseline'
                       ? '⭐ Tier 2 (分散・15倍以下)'
                       : 'CHANCE (101%)'}
@@ -209,17 +219,17 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
               <div className="text-slate-500 text-[10px]">Tier / ランプ判定</div>
               {isGogo ? (
                 <div className="mt-0.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-pink-950 to-purple-950 border border-pink-500 text-pink-300 font-black italic text-[11px] tracking-tight shadow-[0_0_8px_rgba(236,72,153,0.8)] animate-pulse flex items-center gap-1">
-                  <span>{mode === 'manshu_sniper' ? '🔥 Tier 1' : mode === 'golden_baseline' ? '👑 Tier 1' : '🎰 GOGO!'}</span>
+                  <span>{mode === 'manshu_sniper' ? '🔥 Tier 1' : mode === 'daily_sprint' ? '⚡ Engine A' : mode === 'golden_baseline' ? '👑 Tier 1' : '🎰 GOGO!'}</span>
                   <span className="text-[9px] not-italic text-amber-300 font-mono">
-                    {mode === 'manshu_sniper' ? '回収443%' : mode === 'golden_baseline' ? '超高EV(回収164%)' : '期待回収110%超'}
+                    {mode === 'manshu_sniper' ? '回収443%' : mode === 'daily_sprint' ? 'イン妙味300円' : mode === 'golden_baseline' ? '超高EV(回収164%)' : '期待回収110%超'}
                   </span>
                 </div>
               ) : isChance ? (
                 <div className="mt-0.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-950 to-orange-950 border border-amber-400 text-amber-300 font-black italic text-[11px] tracking-tight shadow-[0_0_8px_rgba(245,158,11,0.7)] animate-pulse flex items-center gap-1">
                   <Star className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
-                  <span>{mode === 'manshu_sniper' ? '💣 Tier 2' : mode === 'golden_baseline' ? '⭐ Tier 2' : 'CHANCE'}</span>
+                  <span>{mode === 'manshu_sniper' ? '💣 Tier 2' : mode === 'daily_sprint' ? '⚔️ Engine B' : mode === 'golden_baseline' ? '⭐ Tier 2' : 'CHANCE'}</span>
                   <span className="text-[9px] not-italic text-amber-200 font-mono">
-                    {mode === 'manshu_sniper' ? '回収243%' : mode === 'golden_baseline' ? '分散・15倍以下' : '期待回収101%超'}
+                    {mode === 'manshu_sniper' ? '回収243%' : mode === 'daily_sprint' ? '裏表クロス300円' : mode === 'golden_baseline' ? '分散・15倍以下' : '期待回収101%超'}
                   </span>
                 </div>
               ) : mode === 'golden_baseline' && isInvested ? (

@@ -155,6 +155,35 @@ export async function getManshuPredictions(dateStr: string): Promise<HitFocusedP
 }
 
 /**
+ * 1日スプリント (sprint_predictions) の指定日データ取得
+ */
+export async function getSprintPredictions(dateStr: string): Promise<HitFocusedPrediction[]> {
+  if (!isSupabaseConfigured) {
+    return getMockSprintPredictions(dateStr);
+  }
+
+  try {
+    const variants = getDateVariants(dateStr);
+    const { data, error } = await supabase
+      .from('sprint_predictions')
+      .select('*')
+      .in('race_date', variants)
+      .order('venue_code', { ascending: true })
+      .order('race_no', { ascending: true });
+
+    if (error) {
+      console.warn('Supabase sprint fetch error:', error.message);
+      return [];
+    }
+
+    return (data || []) as HitFocusedPrediction[];
+  } catch (err) {
+    console.error('Fetch sprint error:', err);
+    return [];
+  }
+}
+
+/**
  * 買い目詳細の高速取得 (キャッシュ利用)
  */
 export async function getRaceBets(raceId: string, mode: PredictionMode): Promise<BetItem[]> {
@@ -173,6 +202,8 @@ export async function getRaceBets(raceId: string, mode: PredictionMode): Promise
     const tableName =
       mode === 'hit_focused'
         ? 'hit_focused_bets'
+        : mode === 'daily_sprint'
+        ? 'sprint_bets'
         : mode === 'manshu_sniper'
         ? 'manshu_bets'
         : 'recommended_bets';
@@ -184,7 +215,7 @@ export async function getRaceBets(raceId: string, mode: PredictionMode): Promise
       .order('prob', { ascending: false });
 
     if (error || !data || data.length === 0) {
-      if (mode === 'manshu_sniper') {
+      if (mode === 'manshu_sniper' || mode === 'daily_sprint') {
         betsCache[cacheKey] = [];
         return [];
       }
@@ -246,6 +277,8 @@ export async function getBatchRaceBets(raceIds: string[], mode: PredictionMode):
     const tableName =
       mode === 'hit_focused'
         ? 'hit_focused_bets'
+        : mode === 'daily_sprint'
+        ? 'sprint_bets'
         : mode === 'manshu_sniper'
         ? 'manshu_bets'
         : 'recommended_bets';
@@ -505,7 +538,87 @@ function getMockManshuPredictions(dateStr: string): HitFocusedPrediction[] {
   return list;
 }
 
+function getMockSprintPredictions(dateStr: string): HitFocusedPrediction[] {
+  const cleanDate = dateStr.replace(/-/g, '');
+  return [
+    {
+      id: 701,
+      race_id: `${cleanDate}_7_5`,
+      race_date: cleanDate,
+      venue_code: 7,
+      venue_name: '蒲郡',
+      race_no: 5,
+      deadline_time: '17:02',
+      top_boat: 1,
+      max_p1: 0.67,
+      prob_gap: 0.35,
+      cluster_id: 2,
+      cluster_name: '標準水面',
+      status: 'sprint_go',
+      total_bet: 300,
+      bets_count: 3,
+      min_return: 850,
+      max_return: 1580,
+      min_profit: 550,
+      target_cum_prob: 0.245,
+      actual_result: '1-3-2',
+      payout: 1180,
+      profit: 880,
+      is_resolved: true,
+      hit_status: 'hit',
+      is_gogo_lamp: true,
+      is_chance_lamp: false,
+      expected_roi: 1.16,
+      motor_rate: 38.4,
+      synthetic_odds: 2.83,
+      engine_type: 'engine_a',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 1208,
+      race_id: `${cleanDate}_12_8`,
+      race_date: cleanDate,
+      venue_code: 12,
+      venue_name: '住之江',
+      race_no: 8,
+      deadline_time: '18:35',
+      top_boat: 3,
+      max_p1: 0.51,
+      prob_gap: 0.14,
+      cluster_id: 2,
+      cluster_name: '標準水面',
+      status: 'sprint_go',
+      total_bet: 300,
+      bets_count: 3,
+      min_return: 950,
+      max_return: 1840,
+      min_profit: 650,
+      target_cum_prob: 0.21,
+      actual_result: null,
+      payout: 0,
+      profit: 0,
+      is_resolved: false,
+      hit_status: null,
+      is_gogo_lamp: false,
+      is_chance_lamp: true,
+      expected_roi: 1.19,
+      motor_rate: 34.2,
+      synthetic_odds: 3.17,
+      outer_ov: 0.064,
+      engine_type: 'engine_b',
+      created_at: new Date().toISOString(),
+    },
+  ];
+}
+
 function generateMockBets(_raceId: string, mode: PredictionMode = 'hit_focused'): BetItem[] {
+  if (mode === 'daily_sprint') {
+    return [
+      { combination: '1-2-3', bet_amount: 100, prob: 0.112, odds: 9.5, ev: 1.06, expected_return: 950, profit: 650 },
+      { combination: '1-3-2', bet_amount: 100, prob: 0.095, odds: 11.8, ev: 1.12, expected_return: 1180, profit: 880 },
+      { combination: '1-2-4', bet_amount: 100, prob: 0.078, odds: 15.8, ev: 1.23, expected_return: 1580, profit: 1280 },
+    ];
+  }
   if (mode === 'manshu_sniper') {
     return [
       { combination: '4-1-5', bet_amount: 100, prob: 0.0125, odds: 112.0, ev: 1.40, expected_return: 11200, profit: 10400 },

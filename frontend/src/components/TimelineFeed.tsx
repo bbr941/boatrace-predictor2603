@@ -2,22 +2,34 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { HitFocusedPrediction, RacePrediction, BetItem, PredictionMode, isGogoLampActive, isChanceLampActive } from '../types';
 import { getBatchRaceBets } from '../services/api';
 import { CombinationDisplay } from './CombinationDisplay';
-import { Clock, Flame, CheckCircle, AlertCircle, Sparkles, Filter, ArrowUpDown, ChevronRight, Loader2, Star } from 'lucide-react';
+import { Clock, Flame, CheckCircle, AlertCircle, Sparkles, Filter, ArrowUpDown, ChevronRight, Loader2, Star, CheckSquare, PlusCircle } from 'lucide-react';
 
 interface TimelineFeedProps {
   races: (HitFocusedPrediction | RacePrediction)[];
   mode: PredictionMode;
   onSelectRace: (race: HitFocusedPrediction | RacePrediction) => void;
+  checkedRaceIds?: string[];
+  onToggleCheckedRace?: (raceId: string) => void;
 }
 
 type SortType = 'latest' | 'upcoming';
 type FilterType = 'all' | 'gogo' | 'chance' | 'invested' | 'unresolved' | 'hit';
 
-export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelectRace }) => {
+export const TimelineFeed: React.FC<TimelineFeedProps> = ({
+  races,
+  mode,
+  onSelectRace,
+  checkedRaceIds = [],
+  onToggleCheckedRace,
+}) => {
   const [betsMap, setBetsMap] = useState<Record<string, BetItem[]>>({});
   const [isLoadingBets, setIsLoadingBets] = useState<boolean>(true);
   const [sortType, setSortType] = useState<SortType>('latest');
-  const [filterType, setFilterType] = useState<FilterType>('all');
+  const [filterType, setFilterType] = useState<FilterType>(mode === 'daily_sprint' ? 'invested' : 'all');
+
+  useEffect(() => {
+    setFilterType(mode === 'daily_sprint' ? 'invested' : 'all');
+  }, [mode]);
 
   // Load all bets in batch for instant inline display without clicking
   useEffect(() => {
@@ -135,6 +147,38 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
     return list;
   }, [races, sortType, filterType, betsMap, mode]);
 
+  // 20分スロットごとの最優先レース判定 (1日スプリントモード用: 同時刻重複時の資金分散防止)
+  const slotPriorityMap = useMemo<Record<string, 'top' | 'sub' | 'solo'>>(() => {
+    if (mode !== 'daily_sprint') return {};
+    const groups: Record<number, { id: string; score: number }[]> = {};
+    for (const r of races) {
+      if (!(r.status.includes('go') || r.hit_status === 'hit' || r.hit_status === 'miss')) continue;
+      let mins = 720 + (r.race_no || 6) * 25;
+      if (r.deadline_time) {
+        const cleaned = r.deadline_time.replace(/[^0-9:]/g, '');
+        const [h, m] = cleaned.split(':').map(Number);
+        if (!isNaN(h) && !isNaN(m)) mins = h * 60 + m;
+      }
+      const slot = Math.floor(mins / 20);
+      const hp = (r as HitFocusedPrediction).target_cum_prob || 0.2;
+      const eroi = (r as HitFocusedPrediction).expected_roi || 1.1;
+      const score = hp * (eroi - 1.0);
+      if (!groups[slot]) groups[slot] = [];
+      groups[slot].push({ id: r.race_id, score });
+    }
+    const out: Record<string, 'top' | 'sub' | 'solo'> = {};
+    Object.values(groups).forEach((arr) => {
+      if (arr.length === 1) {
+        out[arr[0].id] = 'solo';
+      } else if (arr.length > 1) {
+        arr.sort((a, b) => b.score - a.score);
+        out[arr[0].id] = 'top';
+        for (let i = 1; i < arr.length; i++) out[arr[i].id] = 'sub';
+      }
+    });
+    return out;
+  }, [races, mode]);
+
   return (
     <div className="space-y-4">
       {/* Control Toolbar */}
@@ -182,6 +226,11 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                   { id: 'gogo', label: '🔥 激熱万舟 (回収443%)', activeClass: 'bg-rose-600 text-white font-bold shadow-sm' },
                   { id: 'chance', label: '💣 万舟好機以上 (回収243%)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
                 ]
+              : mode === 'daily_sprint'
+              ? [
+                  { id: 'gogo', label: '⚡ Engine A (イン妙味スジ)', activeClass: 'bg-cyan-600 text-white font-bold shadow-sm' },
+                  { id: 'chance', label: '⚔️ Engine A+B (全スプリントGO)', activeClass: 'bg-emerald-500 text-slate-950 font-black shadow-sm' },
+                ]
               : mode === 'golden_baseline'
               ? [
                   { id: 'gogo', label: '👑 Tier 1 (超高EV・回収164%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
@@ -191,7 +240,7 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                   { id: 'gogo', label: '🎰 GOGO! (回収110%)', activeClass: 'bg-pink-600 text-white font-bold shadow-sm' },
                   { id: 'chance', label: '⭐ CHANCE以上 (回収100%超)', activeClass: 'bg-amber-500 text-slate-950 font-black shadow-sm' },
                 ]),
-            { id: 'invested', label: '🎯 参戦レース' },
+            { id: 'invested', label: mode === 'daily_sprint' ? '⚡ スプリントGOのみ' : '🎯 参戦レース' },
             { id: 'unresolved', label: '⏳ 未確定' },
             { id: 'hit', label: '💮 的中のみ' },
           ].map((item) => (
@@ -222,9 +271,17 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
 
       {/* Empty State */}
       {processedRaces.length === 0 && (
-        <div className="bg-slate-900/40 border border-slate-800 rounded-xl py-16 text-center text-slate-400 space-y-2">
-          <p className="text-sm font-semibold text-slate-300">該当するレースがありません</p>
-          <p className="text-xs text-slate-500">絞り込み条件を変更するか、日付をご確認ください。</p>
+        <div className="bg-slate-900/40 border border-slate-800 rounded-xl py-16 text-center text-slate-400 space-y-2 px-4">
+          <p className="text-sm font-semibold text-slate-300">
+            {mode === 'daily_sprint'
+              ? '現在この日の『⚡ 1日スプリント』対象レースはまだありません'
+              : '該当するレースがありません'}
+          </p>
+          <p className="text-xs text-slate-500">
+            {mode === 'daily_sprint'
+              ? '各レース締切5分前の自動評価にて、Engine A（イン妙味スジ）または Engine B（割安裏表）条件を満たした300円勝負レースがリアルタイム配信されます。'
+              : '絞り込み条件を変更するか、日付をご確認ください。'}
+          </p>
         </div>
       )}
 
@@ -292,19 +349,58 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                   <span className="text-[11px] text-slate-400 hidden sm:inline-block">
                     {race.cluster_name || '標準水面'}
                   </span>
+
+                  {mode === 'daily_sprint' && slotPriorityMap[race.race_id] === 'top' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 font-mono">
+                      ★ 同時間帯No.1推奨
+                    </span>
+                  )}
+                  {mode === 'daily_sprint' && slotPriorityMap[race.race_id] === 'sub' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-800 text-slate-400 border border-slate-700 font-mono">
+                      同時刻サブ候補
+                    </span>
+                  )}
                 </div>
 
                 {/* Right: GOGO / CHANCE / Tier Badge / Hit Result Badge */}
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center flex-wrap gap-2">
+                  {mode === 'daily_sprint' && onToggleCheckedRace && (race.status.includes('go') || isHit || isMiss) && (
+                    <button
+                      onClick={() => onToggleCheckedRace(race.race_id)}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition border ${
+                        checkedRaceIds.includes(race.race_id)
+                          ? 'bg-indigo-600 text-white border-indigo-400 shadow-sm'
+                          : 'bg-slate-900 text-slate-300 hover:text-white border-slate-700 hover:bg-slate-800'
+                      }`}
+                      title="上の『1日セッション財布ナビ（実弾チェック）』の収支計算に追加・解除します"
+                    >
+                      {checkedRaceIds.includes(race.race_id) ? (
+                        <>
+                          <CheckSquare className="w-3 h-3" />
+                          <span>参戦済</span>
+                        </>
+                      ) : (
+                        <>
+                          <PlusCircle className="w-3 h-3 text-cyan-400" />
+                          <span>参戦記録</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
                   {isGogo ? (
                     <span className={`px-2.5 py-1 rounded-full text-[11px] font-black italic text-white border shadow-[0_0_10px_rgba(236,72,153,0.7)] animate-pulse flex items-center gap-1 ${
                       mode === 'manshu_sniper'
                         ? 'bg-gradient-to-r from-rose-600 to-orange-600 border-rose-400/60'
+                        : mode === 'daily_sprint'
+                        ? 'bg-gradient-to-r from-cyan-600 to-blue-600 border-cyan-300/60'
                         : 'bg-gradient-to-r from-pink-600 to-purple-600 border-pink-400/60'
                     }`}>
                       <span>
                         {mode === 'manshu_sniper'
                           ? '🔥 激熱万舟!'
+                          : mode === 'daily_sprint'
+                          ? '⚡ Engine A'
                           : mode === 'golden_baseline'
                           ? '👑 Tier 1'
                           : '🎰 GOGO!'}
@@ -312,6 +408,8 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                       <span className="not-italic text-[10px] text-amber-200 font-bold hidden sm:inline">
                         {mode === 'manshu_sniper'
                           ? 'Tier1 (回収443%)'
+                          : mode === 'daily_sprint'
+                          ? 'イン妙味スジ (300円)'
                           : mode === 'golden_baseline'
                           ? '超高EV≧1.38 (回収164%)'
                           : '超激アツ (回収110%)'}
@@ -323,6 +421,8 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                       <span>
                         {mode === 'manshu_sniper'
                           ? '💣 万舟好機'
+                          : mode === 'daily_sprint'
+                          ? `⚔️ Engine B (${race.top_boat || 2}号艇軸)`
                           : mode === 'golden_baseline'
                           ? '⭐ Tier 2'
                           : 'CHANCE'}
@@ -330,6 +430,8 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                       <span className="not-italic text-[10px] text-slate-950 font-bold hidden sm:inline">
                         {mode === 'manshu_sniper'
                           ? 'Tier2 (回収243%)'
+                          : mode === 'daily_sprint'
+                          ? '割安裏表クロス (300円)'
                           : mode === 'golden_baseline'
                           ? '分散・15倍以下'
                           : '好機 (回収101%)'}
@@ -397,9 +499,19 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                       </span>
                     </>
                   ) : null}
+                  {mode === 'daily_sprint' && ((race as HitFocusedPrediction).outer_ov || 0) > 0 ? (
+                    <span>
+                      {race.top_boat}号艇過小評価: <strong className="text-emerald-300">+{(((race as HitFocusedPrediction).outer_ov || 0) * 100).toFixed(1)}%</strong>
+                    </span>
+                  ) : null}
+                  {mode === 'daily_sprint' && ((race as HitFocusedPrediction).target_cum_prob || 0) > 0 ? (
+                    <span>
+                      バスケット的中率: <strong className="text-cyan-300">{(((race as HitFocusedPrediction).target_cum_prob || 0) * 100).toFixed(1)}%</strong>
+                    </span>
+                  ) : null}
                   {p1 && (
                     <span>
-                      本命信頼度(P1): <strong className="text-slate-200">{p1}%</strong>
+                      {mode === 'daily_sprint' ? '1号艇AI勝率' : '本命信頼度(P1)'}: <strong className="text-slate-200">{p1}%</strong>
                     </span>
                   )}
                   {motor !== undefined && motor !== null && motor > 0 && (

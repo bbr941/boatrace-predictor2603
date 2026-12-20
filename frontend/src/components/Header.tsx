@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, Calendar, Target, Crown, Flame, ShieldAlert } from 'lucide-react';
+import { RefreshCw, Calendar, Target, Crown, Flame, ShieldAlert, Zap } from 'lucide-react';
 import { PredictionMode } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 
@@ -32,7 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h1 className="text-base sm:text-lg font-bold text-white tracking-tight flex items-center gap-1.5">
-                  BOATRACE AI <span className="text-xs px-2 py-0.5 rounded bg-blue-600/30 text-blue-400 font-mono border border-blue-500/30">v3.7 Edge</span>
+                  BOATRACE AI <span className="text-xs px-2 py-0.5 rounded bg-blue-600/30 text-blue-400 font-mono border border-blue-500/30">v3.8 Edge</span>
                 </h1>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
@@ -52,11 +52,23 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Center: Strategy Mode Selector (3 Pages) */}
-        <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 self-stretch sm:self-auto gap-1">
+        {/* Center: Strategy Mode Selector (4 Pages) */}
+        <div className="grid grid-cols-2 sm:flex sm:items-center bg-slate-950 p-1 rounded-xl border border-slate-800 self-stretch sm:self-auto gap-1">
+          <button
+            onClick={() => onModeChange('daily_sprint')}
+            className={`flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+              mode === 'daily_sprint'
+                ? 'bg-gradient-to-r from-cyan-600 to-emerald-600 text-white shadow-lg shadow-cyan-600/30'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">⚡ 1日スプリント</span>
+          </button>
+
           <button
             onClick={() => onModeChange('hit_focused')}
-            className={`flex-1 sm:flex-initial flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+            className={`flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               mode === 'hit_focused'
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
@@ -68,19 +80,19 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             onClick={() => onModeChange('golden_baseline')}
-            className={`flex-1 sm:flex-initial flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+            className={`flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               mode === 'golden_baseline'
                 ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/30'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
             }`}
           >
             <Crown className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">👑 黄金ベースライン</span>
+            <span className="truncate">👑 黄金ベース</span>
           </button>
 
           <button
             onClick={() => onModeChange('manshu_sniper')}
-            className={`flex-1 sm:flex-initial flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+            className={`flex items-center justify-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               mode === 'manshu_sniper'
                 ? 'bg-gradient-to-r from-rose-600 to-orange-600 text-white shadow-lg shadow-rose-600/30'
                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'

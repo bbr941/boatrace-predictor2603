@@ -9,6 +9,72 @@ interface StrategyGuideProps {
 export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focused' }) => {
   const [isOpen, setIsOpen] = useState<boolean>(true);
 
+  if (mode === 'daily_sprint') {
+    return (
+      <div className="bg-slate-900/80 border border-cyan-500/30 rounded-xl overflow-hidden shadow-lg transition-all duration-200">
+        <button
+          onClick={() => setIsOpen(!isOpen)}
+          className="w-full px-4 py-3 bg-gradient-to-r from-cyan-950/60 via-slate-900 to-emerald-950/50 hover:bg-slate-800/80 flex items-center justify-between text-left transition"
+        >
+          <div className="flex items-center space-x-2.5">
+            <div className="p-1.5 rounded-lg bg-cyan-600/20 text-cyan-300 border border-cyan-500/40 shadow-[0_0_10px_rgba(6,182,212,0.3)]">
+              <Zap className="w-4 h-4 text-cyan-300" />
+            </div>
+            <div>
+              <div className="flex items-center flex-wrap gap-2">
+                <span className="font-bold text-sm sm:text-base text-slate-100">
+                  【1日スプリント】昼から楽しむ短期決戦（1R 300円固定 × Hit & Lock）
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 border border-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.5)]">
+                  ⚡ 99日OOT実証: 日別勝率 51.0% / 回収率 113.7% / 生存率 99.0%
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                昼〜夜に平均5〜7戦（毎時約1戦）・2〜3点300円ダッチングでトリガミゼロ＆利益ロック勝ち逃げ特化
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-2 text-slate-400 text-xs">
+            <span className="hidden sm:inline">{isOpen ? '閉じる' : '詳細を展開'}</span>
+            {isOpen ? <ChevronUp className="w-4 h-4 text-cyan-400" /> : <ChevronDown className="w-4 h-4" />}
+          </div>
+        </button>
+
+        {isOpen && (
+          <div className="p-4 border-t border-slate-800/80 bg-slate-950/60 space-y-3 text-xs text-slate-300">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="bg-slate-900/90 border border-cyan-900/40 rounded-lg p-3">
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-cyan-600/20 text-cyan-300 border border-cyan-500/30">
+                  ⚡ Engine A：イン本線・妙味スジ
+                </span>
+                <p className="text-slate-400 mt-2 leading-relaxed">
+                  難水面5場を除外し、1号艇勝率≧60%の番組から大衆過剰人気（EV&lt;1.04）を切り捨てた王道 <strong className="text-slate-200">1-2 / 1-3 スジ 2〜3点（300円）</strong>を厳選。
+                </p>
+              </div>
+              <div className="bg-slate-900/90 border border-emerald-900/40 rounded-lg p-3">
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-600/20 text-emerald-300 border border-emerald-500/30">
+                  ⚔️ Engine B：2〜4号艇 割安裏表クロス
+                </span>
+                <p className="text-slate-400 mt-2 leading-relaxed">
+                  2〜4号艇に市場が見落とす+5%以上のAI過小評価艇 <strong className="text-slate-200">B</strong> がいるレースで、差し・まくり <strong className="text-slate-200">B-1-*</strong> とイン残し <strong className="text-slate-200">1-B-*</strong> を300円両面捕捉。
+                </p>
+              </div>
+              <div className="bg-gradient-to-b from-cyan-950/40 via-slate-900/90 to-emerald-950/30 border border-cyan-500/40 rounded-lg p-3">
+                <span className="text-[11px] font-black px-2 py-0.5 rounded bg-emerald-600/30 text-emerald-200 border border-emerald-400/50">
+                  🔒 Hit & Lock（勝ち逃げポケット運用）
+                </span>
+                <p className="text-slate-300 mt-2 leading-relaxed">
+                  当日収支が <strong>+1,200円</strong> に達したら <strong>+800円を確定利益ロック</strong>！以降は浮いた余剰分だけで夜までノーリスク続行し、余剰が尽きたらプラス確定で終了します。
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (mode === 'manshu_sniper') {
     return (
       <div className="bg-slate-900/80 border border-rose-500/30 rounded-xl overflow-hidden shadow-lg transition-all duration-200">

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { PredictionMode, ViewLayout, HitFocusedPrediction, RacePrediction, DashboardStats } from './types';
-import { getHitFocusedPredictions, getGoldenPredictions, getManshuPredictions, getTodayDateStr } from './services/api';
+import { getHitFocusedPredictions, getGoldenPredictions, getManshuPredictions, getSprintPredictions, getTodayDateStr } from './services/api';
 import { Header } from './components/Header';
 import { StrategyGuide } from './components/StrategyGuide';
 import { SummaryStats } from './components/SummaryStats';
+import { SessionWalletNav, WalletTrackMode } from './components/SessionWalletNav';
 import { VenueGrid } from './components/VenueGrid';
 import { TimelineFeed } from './components/TimelineFeed';
 import { RaceDetailModal } from './components/RaceDetailModal';
@@ -21,6 +22,58 @@ export const App: React.FC = () => {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [selectedRace, setSelectedRace] = useState<HitFocusedPrediction | RacePrediction | null>(null);
 
+  // 1日スプリント用 Hit & Lock セッション財布状態 (localStorage永続化)
+  const [sprintBudget, setSprintBudget] = useState<number>(() => {
+    const v = Number(localStorage.getItem('boatrace_sprint_budget'));
+    return v === 3000 || v === 5000 || v === 10000 ? v : 3000;
+  });
+  const [walletTrackMode, setWalletTrackMode] = useState<WalletTrackMode>(() => {
+    const saved = localStorage.getItem('boatrace_sprint_track_mode');
+    return saved === 'manual' ? 'manual' : 'auto_noon';
+  });
+  const [afternoonOnly, setAfternoonOnly] = useState<boolean>(true);
+  const [checkedByDate, setCheckedByDate] = useState<Record<string, string[]>>(() => {
+    try {
+      const raw = localStorage.getItem('boatrace_sprint_checked');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const handleSprintBudgetChange = (b: number) => {
+    setSprintBudget(b);
+    localStorage.setItem('boatrace_sprint_budget', String(b));
+  };
+
+  const handleWalletTrackModeChange = (m: WalletTrackMode) => {
+    setWalletTrackMode(m);
+    localStorage.setItem('boatrace_sprint_track_mode', m);
+  };
+
+  const checkedRaceIds = checkedByDate[selectedDate] || [];
+
+  const handleToggleCheckedRace = (raceId: string) => {
+    setCheckedByDate((prev) => {
+      const cur = prev[selectedDate] || [];
+      const nextList = cur.includes(raceId) ? cur.filter((x) => x !== raceId) : [...cur, raceId];
+      const nextObj = { ...prev, [selectedDate]: nextList };
+      localStorage.setItem('boatrace_sprint_checked', JSON.stringify(nextObj));
+      return nextObj;
+    });
+    if (walletTrackMode !== 'manual') {
+      handleWalletTrackModeChange('manual');
+    }
+  };
+
+  const handleResetManualChecked = () => {
+    setCheckedByDate((prev) => {
+      const nextObj = { ...prev, [selectedDate]: [] };
+      localStorage.setItem('boatrace_sprint_checked', JSON.stringify(nextObj));
+      return nextObj;
+    });
+  };
+
   const handleViewLayoutChange = (layout: ViewLayout) => {
     setViewLayout(layout);
     localStorage.setItem('boatrace_view_layout', layout);
@@ -37,6 +90,9 @@ export const App: React.FC = () => {
     try {
       if (mode === 'hit_focused') {
         const data = await getHitFocusedPredictions(selectedDate);
+        setRaces(data);
+      } else if (mode === 'daily_sprint') {
+        const data = await getSprintPredictions(selectedDate);
         setRaces(data);
       } else if (mode === 'manshu_sniper') {
         const data = await getManshuPredictions(selectedDate);
@@ -133,6 +189,22 @@ export const App: React.FC = () => {
         {/* Strategy Guide Banner (Accordion) */}
         <StrategyGuide mode={mode} />
 
+        {/* 1日スプリント専用: Hit & Lock セッション財布ナビ */}
+        {mode === 'daily_sprint' && (
+          <SessionWalletNav
+            selectedDate={selectedDate}
+            races={races}
+            budget={sprintBudget}
+            onBudgetChange={handleSprintBudgetChange}
+            trackMode={walletTrackMode}
+            onTrackModeChange={handleWalletTrackModeChange}
+            afternoonOnly={afternoonOnly}
+            onAfternoonOnlyChange={setAfternoonOnly}
+            checkedRaceIds={checkedRaceIds}
+            onResetManual={handleResetManualChecked}
+          />
+        )}
+
         {/* Dashboard Summary Stats */}
         <SummaryStats stats={stats} />
 
@@ -188,6 +260,8 @@ export const App: React.FC = () => {
             races={races}
             mode={mode}
             onSelectRace={(race) => setSelectedRace(race)}
+            checkedRaceIds={checkedRaceIds}
+            onToggleCheckedRace={handleToggleCheckedRace}
           />
         ) : (
           <VenueGrid
