@@ -196,9 +196,9 @@ export async function getRaceBets(raceId: string, mode: PredictionMode): Promise
     const bets: BetItem[] = data.map((b: any) => ({
       combination: b.combination,
       bet_amount: b.bet_amount,
-      prob: b.prob,
-      odds: b.odds,
-      ev: b.ev,
+      prob: b.prob ?? 0,
+      odds: b.odds ?? 0,
+      ev: b.ev ?? ((b.prob && b.odds) ? b.prob * b.odds : 0),
       expected_return: b.expected_return || Math.round((b.bet_amount * b.odds)),
       profit: b.profit ?? (Math.round(b.bet_amount * b.odds) - 1000)
     }));
@@ -249,32 +249,39 @@ export async function getBatchRaceBets(raceIds: string[], mode: PredictionMode):
         : mode === 'manshu_sniper'
         ? 'manshu_bets'
         : 'recommended_bets';
-    const { data, error } = await supabase
-      .from(tableName)
-      .select('*')
-      .in('race_id', missingIds)
-      .order('bet_amount', { ascending: false })
-      .order('prob', { ascending: false });
+    const CHUNK_SIZE = 50;
+    const allRows: any[] = [];
+    for (let i = 0; i < missingIds.length; i += CHUNK_SIZE) {
+      const chunk = missingIds.slice(i, i + CHUNK_SIZE);
+      const { data, error } = await supabase
+        .from(tableName)
+        .select('*')
+        .in('race_id', chunk)
+        .order('bet_amount', { ascending: false })
+        .order('prob', { ascending: false })
+        .limit(1000);
 
-    if (error || !data) {
-      console.warn('Batch fetch bets error, falling back to mock:', error?.message);
-      for (const id of missingIds) {
-        const mock = generateMockBets(id);
-        betsCache[`${mode}:${id}`] = mock;
-        result[id] = mock;
+      if (error || !data) {
+        console.warn('Batch fetch bets error, falling back to mock:', error?.message);
+        for (const id of missingIds) {
+          const mock = generateMockBets(id, mode);
+          betsCache[`${mode}:${id}`] = mock;
+          result[id] = mock;
+        }
+        return result;
       }
-      return result;
+      allRows.push(...data);
     }
 
-    for (const row of data) {
+    for (const row of allRows) {
       const rid = row.race_id;
       if (!result[rid]) result[rid] = [];
       const item: BetItem = {
         combination: row.combination,
         bet_amount: row.bet_amount,
-        prob: row.prob,
-        odds: row.odds,
-        ev: row.ev,
+        prob: row.prob ?? 0,
+        odds: row.odds ?? 0,
+        ev: row.ev ?? ((row.prob && row.odds) ? row.prob * row.odds : 0),
         expected_return: row.expected_return || Math.round(row.bet_amount * row.odds),
         profit: row.profit ?? (Math.round(row.bet_amount * row.odds) - 1000),
       };

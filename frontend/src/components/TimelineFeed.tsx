@@ -445,21 +445,49 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                   </div>
                 ) : (
                   <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold text-slate-300 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-cyan-400" />
-                        <span>推奨買い目配分（全{bets.length}点）</span>
-                      </span>
-                      <span className="text-[11px] text-slate-400 font-mono">
-                        総配分額: <strong className="text-slate-200">{totalBet.toLocaleString()}円</strong>
-                      </span>
-                    </div>
+                    {(() => {
+                      const plusEvCount = bets.filter((b) => {
+                        const evVal = b.ev ?? ((b.prob && b.odds) ? b.prob * b.odds : 0);
+                        return evVal >= 1.0;
+                      }).length;
+
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-300 flex items-center gap-1">
+                              <Sparkles className="w-3 h-3 text-cyan-400" />
+                              <span>推奨買い目配分（全{bets.length}点）</span>
+                            </span>
+                            {plusEvCount > 0 ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                EV≧1.00: {plusEvCount}点
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono text-slate-500 bg-slate-900 border border-slate-800">
+                                EV≧1.00なし
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            総配分額: <strong className="text-slate-200">{totalBet.toLocaleString()}円</strong>
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {/* Responsive Bets Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {bets.map((bet, idx) => {
                         const isComboHit = isResolved && race.actual_result === bet.combination;
                         const expReturn = bet.expected_return || Math.round(bet.bet_amount * bet.odds);
+                        const probPct = (bet.prob || 0) * 100;
+                        const evVal = bet.ev ?? ((bet.prob && bet.odds) ? bet.prob * bet.odds : 0);
+                        const evBadgeClass =
+                          evVal >= 1.25
+                            ? 'bg-pink-500/20 text-pink-300 border-pink-500/40 font-bold'
+                            : evVal >= 1.0
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 font-bold'
+                            : 'bg-slate-900/90 text-slate-500 border-slate-800';
 
                         return (
                           <div
@@ -467,13 +495,25 @@ export const TimelineFeed: React.FC<TimelineFeedProps> = ({ races, mode, onSelec
                             className={`p-2 rounded-lg border transition ${
                               isComboHit
                                 ? 'bg-emerald-950/70 border-emerald-400/80 ring-1 ring-emerald-400/60 shadow-md shadow-emerald-950/40'
-                                : 'bg-slate-950/70 border-slate-800/80 hover:border-slate-700'
+                                : evVal >= 1.0
+                                ? 'bg-slate-950/80 border-slate-700/90 hover:border-emerald-500/50'
+                                : 'bg-slate-950/50 border-slate-800/60 hover:border-slate-700'
                             }`}
                           >
                             <div className="flex items-center justify-between">
                               <CombinationDisplay combo={bet.combination} size="sm" />
                               <span className="text-xs font-mono font-bold text-amber-300">
                                 {bet.odds.toFixed(1)}倍
+                              </span>
+                            </div>
+
+                            {/* AI Win Probability & Expected Value (EV) Row */}
+                            <div className="flex items-center justify-between text-[10px] mt-1.5 font-mono">
+                              <span className="text-slate-400">
+                                勝率 <strong className="text-slate-200">{probPct.toFixed(1)}%</strong>
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border ${evBadgeClass}`}>
+                                EV {evVal.toFixed(2)}{evVal >= 1.25 ? '🔥' : ''}
                               </span>
                             </div>
 

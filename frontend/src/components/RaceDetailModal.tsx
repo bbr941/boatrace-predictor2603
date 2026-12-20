@@ -211,7 +211,7 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                 <div className="mt-0.5 px-2 py-0.5 rounded-full bg-gradient-to-r from-pink-950 to-purple-950 border border-pink-500 text-pink-300 font-black italic text-[11px] tracking-tight shadow-[0_0_8px_rgba(236,72,153,0.8)] animate-pulse flex items-center gap-1">
                   <span>{mode === 'manshu_sniper' ? '🔥 Tier 1' : mode === 'golden_baseline' ? '👑 Tier 1' : '🎰 GOGO!'}</span>
                   <span className="text-[9px] not-italic text-amber-300 font-mono">
-                    {mode === 'manshu_sniper' ? '回収443%' : mode === 'golden_baseline' ? '2点厳選(回収129%)' : '期待回収110%超'}
+                    {mode === 'manshu_sniper' ? '回収443%' : mode === 'golden_baseline' ? '超高EV(回収164%)' : '期待回収110%超'}
                   </span>
                 </div>
               ) : isChance ? (
@@ -219,7 +219,7 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                   <Star className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
                   <span>{mode === 'manshu_sniper' ? '💣 Tier 2' : mode === 'golden_baseline' ? '⭐ Tier 2' : 'CHANCE'}</span>
                   <span className="text-[9px] not-italic text-amber-200 font-mono">
-                    {mode === 'manshu_sniper' ? '回収243%' : mode === 'golden_baseline' ? '15倍以下(回収148%)' : '期待回収101%超'}
+                    {mode === 'manshu_sniper' ? '回収243%' : mode === 'golden_baseline' ? '分散・15倍以下' : '期待回収101%超'}
                   </span>
                 </div>
               ) : mode === 'golden_baseline' && isInvested ? (
@@ -247,7 +247,7 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                 <Zap className="w-3.5 h-3.5 text-blue-400" />
                 <span>推奨買い目配分表（動的ダッチング）</span>
               </h4>
-              <span className="text-[11px] text-slate-500 font-mono">全5点均等傾斜</span>
+              <span className="text-[11px] text-slate-500 font-mono">全{bets.length}点・動的傾斜</span>
             </div>
 
             {loading ? (
@@ -263,17 +263,27 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                 <table className="w-full text-xs text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-950 border-b border-slate-800 text-[11px] text-slate-400 font-mono">
-                      <th className="py-2 px-3">組番</th>
-                      <th className="py-2 px-3 text-right">配分額</th>
-                      <th className="py-2 px-3 text-right">オッズ</th>
-                      <th className="py-2 px-3 text-right">期待払戻</th>
-                      <th className="py-2 px-3 text-center">結果</th>
+                      <th className="py-2 px-2.5">組番</th>
+                      <th className="py-2 px-2 text-right">AI勝率</th>
+                      <th className="py-2 px-2 text-right">オッズ</th>
+                      <th className="py-2 px-2 text-right">EV</th>
+                      <th className="py-2 px-2.5 text-right">配分額</th>
+                      <th className="py-2 px-2.5 text-right">期待払戻</th>
+                      <th className="py-2 px-2 text-center">結果</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 bg-slate-900/40">
                     {bets.map((bet, idx) => {
                       const isComboHit = isResolved && race.actual_result === bet.combination;
                       const expReturn = bet.expected_return || Math.round(bet.bet_amount * bet.odds);
+                      const probPct = (bet.prob || 0) * 100;
+                      const evVal = bet.ev ?? ((bet.prob && bet.odds) ? bet.prob * bet.odds : 0);
+                      const evClass =
+                        evVal >= 1.25
+                          ? 'text-pink-300 font-bold'
+                          : evVal >= 1.0
+                          ? 'text-emerald-300 font-bold'
+                          : 'text-slate-500';
 
                       return (
                         <tr
@@ -284,21 +294,27 @@ export const RaceDetailModal: React.FC<RaceDetailModalProps> = ({ race, mode, on
                               : 'hover:bg-slate-800/40'
                           }`}
                         >
-                          <td className="py-2 px-3 font-mono">
+                          <td className="py-2 px-2.5 font-mono">
                             <div className="flex items-center space-x-2">
                               <CombinationDisplay combo={bet.combination} />
                             </div>
                           </td>
-                          <td className="py-2 px-3 text-right font-mono text-slate-200">
-                            {bet.bet_amount.toLocaleString()}円
+                          <td className="py-2 px-2 text-right font-mono text-slate-300">
+                            {probPct.toFixed(1)}%
                           </td>
-                          <td className="py-2 px-3 text-right font-mono text-amber-300 font-medium">
+                          <td className="py-2 px-2 text-right font-mono text-amber-300 font-medium">
                             {bet.odds.toFixed(1)}
                           </td>
-                          <td className="py-2 px-3 text-right font-mono text-emerald-300">
+                          <td className={`py-2 px-2 text-right font-mono ${evClass}`}>
+                            {evVal.toFixed(2)}{evVal >= 1.25 ? '🔥' : ''}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono text-slate-200">
+                            {bet.bet_amount.toLocaleString()}円
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono text-emerald-300">
                             {expReturn.toLocaleString()}円
                           </td>
-                          <td className="py-2 px-3 text-center">
+                          <td className="py-2 px-2 text-center">
                             {isComboHit ? (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500 text-slate-950">
                                 的中
