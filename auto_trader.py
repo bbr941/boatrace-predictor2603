@@ -2459,28 +2459,10 @@ def evaluate_race(
             eng_label = "⚡【Engine A: イン本線・妙味スジ】" if sprint_res['is_tier1'] else f"⚔️【Engine B: {sprint_res['target_boat']}号艇 割安裏表クロス】"
             logger.info(
                 f"⚡ [{venue_name} {race_no}R] 1日スプリント発動！ {eng_label} "
-                f"({len(sprint_res['bets'])}点 / {sum(sprint_res['bets'].values()):,}円 / ExpROI={sprint_res['expected_roi']:.2f} / 最低保証={sprint_res['synthetic_odds']:.2f}倍)"
-            )
-            send_sprint_discord_notification(
-                webhook_url=webhook_url,
-                date_str=date_str,
-                venue_code=venue_code,
-                venue_name=venue_name,
-                race_no=race_no,
-                deadline_str=deadline_str,
-                engine_type=sprint_res['engine_type'],
-                target_boat=sprint_res['target_boat'],
-                b1_p_res=b1_p_res,
-                challenger_ov=sprint_res['challenger_ov'],
-                expected_roi=sprint_res['expected_roi'],
-                synthetic_odds=sprint_res['synthetic_odds'],
-                bets=sprint_res['bets'],
-                sprint_probs=sprint_res['probs_dict'],
-                all_odds=all_odds,
-                dry_run=dry_run
+                f"({len(sprint_res['bets'])}点 / {sum(sprint_res['bets'].values()):,}円 / ExpROI={sprint_res['expected_roi']:.2f} / 最低保証={sprint_res['synthetic_odds']:.2f}倍) [Discord通知OFF・Webのみ]"
             )
     except Exception as e:
-        logger.warning(f"1日スプリントデータの保存・通知エラー: {e}")
+        logger.warning(f"1日スプリントデータの保存エラー: {e}")
 
     # 12. Supabase DB保存 & Discord通知 (黄金ベースライン)
     # 本番用の race_predictions テーブルへ全評価レースの推論結果・判定ステータス・Tier判定を保存（INSERT/UPSERT）
