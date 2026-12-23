@@ -106,18 +106,18 @@ def get_residual_features(df: pd.DataFrame) -> list:
     オッズ残差モデル用の特徴量リストを取得する。
     重要: オッズや確定配当に直接由来する変数はデータ漏洩 (リーク) 防止のため必ず厳密に除外する。
     """
-    # 厳格なリーク・識別子除外リスト
+    # 厳格なリーク・識別子除外リスト (v4.0: 非リーク有効特徴量 is_F_holder, my_nige_rate, my_sashi_rate, my_makuri_rate, st_rank を封印解除)
     forbidden_exact = {
         'race_id', 'boat_number', 'racer_id', 'rank', 'relevance',
         'race_date', 'venue_name', 'racer_rank', 'prior_results',
-        'weight_for_loss', 'pred_score', 'is_F_holder', 'temp_venue_code',
-        'my_nige_rate', 'my_sashi_rate', 'my_makuri_rate', 'st_rank',
+        'weight_for_loss', 'pred_score', 'temp_venue_code',
         'venue_code_x', 'venue_code_int', 'ana_relevance', 'weight_ana', 'proxy_odds',
         'weather', 'nige_count', 'makuri_count', 'makurizashi_count', 'sashi_count',
         'wintech_races_run', 'wintech_wins',
-        # オッズ・配当・残差ベースマージン
-        'syn_win_rate', 'odds', 'odds_1min', 'prediction_odds', 'popularity',
+        # オッズ・配当・残差ベースマージン (mkt_2nd_inv, mkt_3rd_inv, cell_3rd_inv もツリー特徴量から厳格除外)
+        'syn_win_rate', 'odds', 'odds_1min', 'odds_5min', 'prediction_odds', 'popularity',
         'vote_count', 'win_share', 'init_score', 'market_p_norm', 'has_valid_odds',
+        'mkt_2nd_inv', 'mkt_3rd_inv', 'cell_3rd_inv', 'init_score_2', 'init_score_3',
         'target_binary', 'payout', 'payoff', 'profit', 'actual_result', 'is_resolved'
     }
     
@@ -141,10 +141,11 @@ def train_residual_model(
     features: list,
     model_output_path: str = DEFAULT_MODEL_OUTPUT,
     backup_path: str = DEFAULT_MODEL_BACKUP,
-    split_date: str = '2026-01-01',
+    split_date: str = '2026-09-01',
     learning_rate: float = 0.03,
     num_boost_round: int = 1000,
-    early_stopping_rounds: int = 50
+    early_stopping_rounds: int = 50,
+    refit_full: bool = False
 ):
     """
     LightGBM によるオッズ残差学習を実行する (Out-of-Time 分割 & 正則化)。
@@ -228,19 +229,39 @@ def train_residual_model(
     train_time = time.time() - t0
     print(f"\n  学習完了: {train_time:.2f} 秒 (Best Iteration: {model.best_iteration})", flush=True)
 
-    # モデル保存
+    # モデル保存 (refit_full=True の場合は後段で全データ再フィット後に上書き保存)
     model.save_model(model_output_path)
     print(f"  💾 モデル保存完了: {model_output_path} (サイズ: {os.path.getsize(model_output_path)/1024:.1f} KB)", flush=True)
 
-    # 追加: 1号艇1着時の条件付き2着 (残り5艇母集団) ・条件付き3着 (2着艇除外後の残り4艇母集団) 残差モデル (model_2nd.txt / model_3rd.txt) の学習・保存
-    print("  - 1号艇逃げ時の条件付き2着(5艇)・3着(残り4艇)残差モデル (model_2nd.txt / model_3rd.txt) を学習中...", flush=True)
-    b1_won_races = set(train_df[(train_df['boat_number'] == 1) & (train_df['rank'] == 1)]['race_id'])
+    # 追加: 1号艇1着時の3連単条件付き2着 (mkt_2nd_inv ベースマージン) ・3着 (残り4艇 mkt_3rd_inv ベースマージン) 残差モデル (model_2nd.txt / model_3rd.txt) の学習・保存
+    print("  - v4.0: 3連単条件付きオッズ市場シェア (mkt_2nd_inv / mkt_3rd_inv) をベースマージンとした2着・3着残差モデルを学習中...", flush=True)
+    cond_parquet_path = os.path.join('app_data', 'cond_market_shares_v4.parquet')
+    if os.path.exists(cond_parquet_path):
+        cm_df = pd.read_parquet(cond_parquet_path)[['race_id', 'boat_number', 'mkt_2nd_inv', 'mkt_3rd_inv']]
+        cm_df = cm_df.drop_duplicates(subset=['race_id', 'boat_number'])
+        df_with_cm = df.merge(cm_df, on=['race_id', 'boat_number'], how='left')
+        df_with_cm['mkt_2nd_inv'] = df_with_cm['mkt_2nd_inv'].fillna(0.0)
+        df_with_cm['mkt_3rd_inv'] = df_with_cm['mkt_3rd_inv'].fillna(0.0)
+        print(f"    [OK] {cond_parquet_path} をロード完了 ({len(cm_df):,} 行)", flush=True)
+    else:
+        print(f"    [WARN] {cond_parquet_path} が未検出のため syn_win_rate フォールバックを使用します", flush=True)
+        df_with_cm = df.copy()
+        df_with_cm['mkt_2nd_inv'] = 0.0
+        df_with_cm['mkt_3rd_inv'] = 0.0
+
+    train_cm = df_with_cm[df_with_cm['race_date'] < effective_split_date].copy()
+    b1_won_races = set(train_cm[(train_cm['boat_number'] == 1) & (train_cm['rank'] == 1)]['race_id'])
     params_sub = {**params, 'max_depth': 5, 'num_leaves': 23, 'min_data_in_leaf': 60}
 
-    # Stage 2 (model_2nd.txt): 1号艇以外の残り5艇 (boat_number >= 2) から2着 (rank == 2) を予測
-    sub_train_2 = train_df[train_df['race_id'].isin(b1_won_races) & (train_df['boat_number'] >= 2)].copy()
-    sub_sums_2 = sub_train_2.groupby('race_id')['syn_win_rate'].transform('sum')
-    p_sub_2 = np.where(sub_sums_2 > 0, sub_train_2['syn_win_rate'] / np.maximum(sub_sums_2, 1e-9), 0.20)
+    # Stage 2 (model_2nd.txt): 1号艇以外の残り5艇 (boat_number >= 2) から2着 (rank == 2) を予測 (3連単 1-b2-* 市場逆数和ベース)
+    sub_train_2 = train_cm[train_cm['race_id'].isin(b1_won_races) & (train_cm['boat_number'] >= 2)].copy()
+    sub_sums_2_syn = sub_train_2.groupby('race_id')['syn_win_rate'].transform('sum')
+    sub_sums_2_mkt = sub_train_2.groupby('race_id')['mkt_2nd_inv'].transform('sum')
+    p_sub_2 = np.where(
+        sub_sums_2_mkt > 0,
+        sub_train_2['mkt_2nd_inv'] / np.maximum(sub_sums_2_mkt, 1e-9),
+        np.where(sub_sums_2_syn > 0, sub_train_2['syn_win_rate'] / np.maximum(sub_sums_2_syn, 1e-9), 0.20)
+    )
     sub_train_2['init_score_2'] = probs_to_init_scores(p_sub_2, clip_eps=1e-4)
     sub_train_2['y_is_2nd'] = (sub_train_2['rank'] == 2).astype(int)
     sub_dates = sorted(sub_train_2['race_date'].unique())
@@ -252,10 +273,15 @@ def train_residual_model(
     m_2nd = lgb.train(params_sub, dtr_2, valid_sets=[dva_2], num_boost_round=600, callbacks=[lgb.early_stopping(50, verbose=False)])
     m_2nd.save_model('model_2nd.txt')
 
-    # Stage 3 (model_3rd.txt): 1着(1号艇)・2着艇を除いた残り4艇 (rank >= 3) のみを母集団として3着 (rank == 3) を予測
-    sub_train_3 = train_df[train_df['race_id'].isin(b1_won_races) & (train_df['boat_number'] >= 2) & (train_df['rank'] >= 3)].copy()
-    sub_sums_3 = sub_train_3.groupby('race_id')['syn_win_rate'].transform('sum')
-    p_sub_3 = np.where(sub_sums_3 > 0, sub_train_3['syn_win_rate'] / np.maximum(sub_sums_3, 1e-9), 0.25)
+    # Stage 3 (model_3rd.txt): 1着(1号艇)・2着艇を除いた残り4艇 (rank >= 3) のみを母集団として3着 (rank == 3) を予測 (3連単 1-*-b3 市場逆数和ベース)
+    sub_train_3 = train_cm[train_cm['race_id'].isin(b1_won_races) & (train_cm['boat_number'] >= 2) & (train_cm['rank'] >= 3)].copy()
+    sub_sums_3_syn = sub_train_3.groupby('race_id')['syn_win_rate'].transform('sum')
+    sub_sums_3_mkt = sub_train_3.groupby('race_id')['mkt_3rd_inv'].transform('sum')
+    p_sub_3 = np.where(
+        sub_sums_3_mkt > 0,
+        sub_train_3['mkt_3rd_inv'] / np.maximum(sub_sums_3_mkt, 1e-9),
+        np.where(sub_sums_3_syn > 0, sub_train_3['syn_win_rate'] / np.maximum(sub_sums_3_syn, 1e-9), 0.25)
+    )
     sub_train_3['init_score_3'] = probs_to_init_scores(p_sub_3, clip_eps=1e-4)
     sub_train_3['y_is_3rd'] = (sub_train_3['rank'] == 3).astype(int)
     tr_m3 = sub_train_3['race_date'] < sub_split
@@ -385,6 +411,35 @@ def train_residual_model(
     print(f"  🌟 新規環境クロス・モメンタム特徴量の残差抽出寄与度: {new_gain_sum:.2f}%", flush=True)
     print("=" * 75 + "\n", flush=True)
 
+    # オプション: OOT検証完了後に、検証済みの最適イテレーション数で最新12月までの全データを本番再フィット
+    if refit_full:
+        r1_rounds = max(50, int(round(model.best_iteration * 1.08)))
+        r2_rounds = max(40, int(round(m_2nd.best_iteration * 1.08)))
+        r3_rounds = max(40, int(round(m_3rd.best_iteration * 1.08)))
+        print(f"  🔄 [REFIT FULL] OOT評価完了後、全期間データ ({len(df_with_cm):,} 行) で本番モデル3種を再フィット中 (iters: R1={r1_rounds}, R2={r2_rounds}, R3={r3_rounds})...", flush=True)
+        d_full_1 = lgb.Dataset(df_with_cm[features], label=df_with_cm['target_binary'].to_numpy(), init_score=df_with_cm['init_score'].to_numpy())
+        m1_full = lgb.train(params, d_full_1, num_boost_round=r1_rounds)
+        m1_full.save_model(model_output_path)
+
+        b1_won_all = set(df_with_cm[(df_with_cm['boat_number'] == 1) & (df_with_cm['rank'] == 1)]['race_id'])
+        sub_all_2 = df_with_cm[df_with_cm['race_id'].isin(b1_won_all) & (df_with_cm['boat_number'] >= 2)].copy()
+        s2_syn_a = sub_all_2.groupby('race_id')['syn_win_rate'].transform('sum')
+        s2_mkt_a = sub_all_2.groupby('race_id')['mkt_2nd_inv'].transform('sum')
+        p2_a = np.where(s2_mkt_a > 0, sub_all_2['mkt_2nd_inv'] / np.maximum(s2_mkt_a, 1e-9), np.where(s2_syn_a > 0, sub_all_2['syn_win_rate'] / np.maximum(s2_syn_a, 1e-9), 0.20))
+        d_full_2 = lgb.Dataset(sub_all_2[features], label=(sub_all_2['rank'] == 2).astype(int).to_numpy(), init_score=probs_to_init_scores(p2_a, clip_eps=1e-4))
+        m2_full = lgb.train(params_sub, d_full_2, num_boost_round=r2_rounds)
+        m2_full.save_model('model_2nd.txt')
+
+        sub_all_3 = df_with_cm[df_with_cm['race_id'].isin(b1_won_all) & (df_with_cm['boat_number'] >= 2) & (df_with_cm['rank'] >= 3)].copy()
+        s3_syn_a = sub_all_3.groupby('race_id')['syn_win_rate'].transform('sum')
+        s3_mkt_a = sub_all_3.groupby('race_id')['mkt_3rd_inv'].transform('sum')
+        p3_a = np.where(s3_mkt_a > 0, sub_all_3['mkt_3rd_inv'] / np.maximum(s3_mkt_a, 1e-9), np.where(s3_syn_a > 0, sub_all_3['syn_win_rate'] / np.maximum(s3_syn_a, 1e-9), 0.25))
+        d_full_3 = lgb.Dataset(sub_all_3[features], label=(sub_all_3['rank'] == 3).astype(int).to_numpy(), init_score=probs_to_init_scores(p3_a, clip_eps=1e-4))
+        m3_full = lgb.train(params_sub, d_full_3, num_boost_round=r3_rounds)
+        m3_full.save_model('model_3rd.txt')
+        print(f"  ✅ [REFIT FULL] 本番用全期間モデル保存完了: {model_output_path}, model_2nd.txt, model_3rd.txt\n", flush=True)
+        model = m1_full
+
     return model, feat_imp
 
 
@@ -392,11 +447,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train Odds Residual Model for Boatrace (Phase 2 Extractor)")
     parser.add_argument('--data_path', type=str, default=DEFAULT_DATA_PATH, help="Path to CSV dataset")
     parser.add_argument('--output', type=str, default=DEFAULT_MODEL_OUTPUT, help="Output path for trained model")
-    parser.add_argument('--split_date', type=str, default='2026-01-01', help="Out-of-Time split date")
+    parser.add_argument('--split_date', type=str, default='2026-09-01', help="Out-of-Time split date")
     parser.add_argument('--sample_races', type=int, default=None, help="Sample N races for fast training")
     parser.add_argument('--lr', type=float, default=0.03, help="Learning rate (default: 0.03)")
     parser.add_argument('--rounds', type=int, default=1000, help="Max boost rounds (default: 1000)")
     parser.add_argument('--early_stopping', type=int, default=50, help="Early stopping rounds (default: 50)")
+    parser.add_argument('--refit_full', action='store_true', help="Refit production models on 100% dataset after OOT validation")
 
     args = parser.parse_args()
 
@@ -415,6 +471,7 @@ if __name__ == "__main__":
         split_date=args.split_date,
         learning_rate=args.lr,
         num_boost_round=args.rounds,
-        early_stopping_rounds=args.early_stopping
+        early_stopping_rounds=args.early_stopping,
+        refit_full=args.refit_full
     )
 

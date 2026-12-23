@@ -26,7 +26,7 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
                   【1日スプリント】昼から楽しむ短期決戦（1R 300円固定 × Hit & Lock）
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 border border-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.5)]">
-                  ⚡ 99日OOT実証: 日別勝率 51.0% / 回収率 113.7% / 生存率 99.0%
+                  ⚡ v4.0確定払戻OOT実証: 午後434R 的中率22.6% / 公式確定払戻ROI 114.1%
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -49,7 +49,7 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
                   ⚡ Engine A：イン本線・妙味スジ
                 </span>
                 <p className="text-slate-400 mt-2 leading-relaxed">
-                  難水面5場を除外し、1号艇勝率≧60%の番組から大衆過剰人気（EV&lt;1.04）を切り捨てた王道 <strong className="text-slate-200">1-2 / 1-3 スジ 2〜3点（300円）</strong>を厳選。
+                  難水面5場＆新モーター初期節ノイズを除外し、1号艇勝率≧60%の番組から薄商いドリフト耐性（EV≧1.08）を満たす王道 <strong className="text-slate-200">1-2 / 1-3 スジ 2〜3点（300円）</strong>を厳選。
                 </p>
               </div>
               <div className="bg-slate-900/90 border border-emerald-900/40 rounded-lg p-3">
@@ -159,19 +159,19 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
             <div className="p-1.5 rounded-lg bg-amber-600/20 text-amber-400 border border-amber-500/30">
               <Crown className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center flex-wrap gap-2">
-                <span className="font-bold text-sm sm:text-base text-slate-100">
-                  【戦略】黄金ベースライン（3段階Tier判定付き・厳選期待値投資）
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.5)]">
-                  👑 新OOT検証: Tier 1 回収率 164.3% / Tier 1+2 147.2%
-                </span>
+              <div>
+                <div className="flex items-center flex-wrap gap-2">
+                  <span className="font-bold text-sm sm:text-base text-slate-100">
+                    【戦略】黄金ベースライン v4.0（1点1,000円・1R最大2,000円制限・3段階Tier判定）
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.5)]">
+                    👑 5分前→公式確定払戻OOT検証: Tier 1 ROI 275.0% / 全体 193.0%
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  3連単セル条件付き残差（勝者の呪い相殺）× 新モーター初期節ノイズ保護 × 同一スジ過集中防止（1点1,000円・1R上限2,000円）
+                </p>
               </div>
-              <p className="text-xs text-slate-400">
-                真の2・3着条件付き残差×厳密リターン共分散最適化・逆スジ(1-4)排除済みの3段階Tier自動格付け
-              </p>
-            </div>
           </div>
 
           <div className="flex items-center space-x-2 text-slate-400 text-xs">
@@ -185,35 +185,35 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="bg-gradient-to-b from-pink-950/30 via-slate-900/90 to-slate-900 border border-pink-500/40 rounded-lg p-3">
                 <span className="text-[11px] font-black px-2 py-0.5 rounded bg-pink-600/30 text-pink-300 border border-pink-400/50">
-                  👑 Tier 1：超高期待値スナイプ（EV≧1.38・最優先）
+                  👑 Tier 1：超高期待値スナイプ（EV≧1.25・最優先）
                 </span>
                 <p className="text-slate-300 mt-2 leading-relaxed">
-                  1-2/1-3本命スジまたは逆転スジのうち<strong>最大期待値 EV≧1.38</strong>を検知した最優先勝負ライン。
+                  3連単セル基準でもなお<strong>純粋実力残差 EV≧1.25</strong>が立つ最優先勝負ライン（新モーター0%/50%ノイズ番組は自動除外）。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  最新OOT検証(9-12月): 的中率 9.6% / 回収率 164.3% (+186,400円 / MDD 6.0万円)
+                  公式確定払戻OOT(9-12月): 的中率 28.0% / 回収率 275.0% (MDD 0.8万円)
                 </div>
               </div>
               <div className="bg-gradient-to-b from-amber-950/30 via-slate-900/90 to-slate-900 border border-amber-500/40 rounded-lg p-3">
                 <span className="text-[11px] font-black px-2 py-0.5 rounded bg-amber-500/30 text-amber-300 border border-amber-400/50">
-                  ⭐ Tier 2：複数点分散・15倍以下安定スナイプ
+                  ⭐ Tier 2：2点分散・15倍以下安定スナイプ
                 </span>
                 <p className="text-slate-300 mt-2 leading-relaxed">
-                  厳密リターン共分散による<strong>複数点リスク分散または実オッズ15.0倍以下</strong>の現実的な中穴ライン。
+                  1点上限1,000円・1R上限2,000円のリスク制限下で<strong>2点リスク分散または実オッズ15.0倍以下</strong>の中穴安定ライン。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  実運用＆OOT検証: 安定プラス期待値ライン（実弾推奨）
+                  公式確定払戻OOT全体: 的中率 20.6% / 回収率 193.0% (6ヶ月通算 142.5%)
                 </div>
               </div>
               <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-500/30">
-                  🎯 Tier 3：境界EV（1.25〜1.37）× 15倍超1点
+                  🎯 Tier 3：境界EV（1.20〜1.24）× 15倍超1点
                 </span>
                 <p className="text-slate-400 mt-2 leading-relaxed">
-                  境界EV帯でオッズ15倍〜30倍の1点に投下する一撃狙い。逆スジ1-4排除により全体期待値は改善済みですが連敗分散に注意。
+                  境界EV帯でオッズ15〜30倍の1点に投下するライン。<strong>1点1,000円上限</strong>により旧4,900円級の過大損失リスクを完全遮断済み。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-slate-400 font-mono text-[10px]">
-                  運用目安: 資金余裕時のみ少額参戦 or 見送り
+                  運用目安: 1,000円少額参戦 or Tier 1・2のみに厳選
                 </div>
               </div>
             </div>

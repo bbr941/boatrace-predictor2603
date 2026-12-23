@@ -588,6 +588,86 @@ def add_advanced_features(df):
     return df
 
 
+def add_v4_features(df: pd.DataFrame) -> pd.DataFrame:
+    """v4.0 Edge 特徴量生成 (train_model.add_v4_features / auto_trader.add_v4_features と完全同一)"""
+    df = df.copy()
+    if 'race_id' not in df.columns:
+        df['race_id'] = 'single_race'
+
+    mot_series = pd.to_numeric(df.get('motor_rate', 33.0), errors='coerce').fillna(33.0)
+    df['motor_rate'] = mot_series
+    mot = mot_series.to_numpy(dtype=float)
+    is_z = (mot <= 1.0).astype(int)
+    is_ext = (
+        (mot <= 1.0)
+        | np.isclose(mot, 50.0, atol=0.15)
+        | np.isclose(mot, 100.0, atol=0.15)
+        | np.isclose(mot, 33.3, atol=0.2)
+        | np.isclose(mot, 25.0, atol=0.15)
+    ).astype(int)
+    df['_is_z'] = is_z
+    df['_is_ext'] = is_ext
+    rz = df.groupby('race_id', sort=False)['_is_z'].transform('sum').to_numpy()
+    rext = df.groupby('race_id', sort=False)['_is_ext'].transform('sum').to_numpy()
+    rmax = df.groupby('race_id', sort=False)['motor_rate'].transform('max').to_numpy()
+    rmin = df.groupby('race_id', sort=False)['motor_rate'].transform('min').to_numpy()
+
+    fresh_flag = ((rz >= 1) | ((rmax - rmin >= 45.0) & (rext >= 3))).astype(float)
+    w_rel = np.where(rz >= 2, 0.20, np.where(fresh_flag > 0.5, 0.45, 1.0))
+    df['is_fresh_motor_race'] = fresh_flag
+    df['adj_motor_rate'] = w_rel * mot + (1.0 - w_rel) * 33.3
+    df.drop(columns=['_is_z', '_is_ext'], inplace=True)
+
+    df['adj_motor_rank'] = df.groupby('race_id', sort=False)['adj_motor_rate'].rank(ascending=False, method='min')
+    if 'tenji_rank' in df.columns:
+        df['adj_motor_gap'] = (df['adj_motor_rank'] - pd.to_numeric(df['tenji_rank'], errors='coerce').fillna(3.5)).fillna(0.0)
+    else:
+        df['adj_motor_gap'] = 0.0
+
+    c1r = pd.to_numeric(df.get('course_1st_rate', 0.0), errors='coerce').fillna(0.0)
+    c2r = pd.to_numeric(df.get('course_quinella_rate', 0.0), errors='coerce').fillna(0.0)
+    c3r = pd.to_numeric(df.get('course_trifecta_rate', 0.0), errors='coerce').fillna(0.0)
+    df['course_2nd_only_rate'] = np.maximum(0.0, c2r - c1r)
+    df['course_3rd_only_rate'] = np.maximum(0.0, c3r - c2r)
+
+    sort_col = 'pred_course' if 'pred_course' in df.columns else 'boat_number'
+    df = df.sort_values(['race_id', sort_col]).reset_index(drop=True)
+
+    cst = pd.to_numeric(df.get('corrected_st', 0.18), errors='coerce').fillna(0.18)
+    df['corrected_st'] = cst
+    mak = pd.to_numeric(df.get('makuri_rate', 0.0), errors='coerce').fillna(0.0)
+    df['makuri_rate'] = mak
+    outer_st = df.groupby('race_id', sort=False)['corrected_st'].shift(-1).fillna(cst)
+    outer_mak = df.groupby('race_id', sort=False)['makuri_rate'].shift(-1).fillna(0.0)
+
+    df['outer_st_gap'] = (outer_st - cst).fillna(0.0)
+    df['outer_makuri_pressure'] = (outer_mak * np.maximum(0.0, 0.08 - df['outer_st_gap'])).fillna(0.0)
+
+    df = df.sort_values(['race_id', 'boat_number']).reset_index(drop=True)
+    nw = pd.to_numeric(df.get('nat_win_rate', 4.5), errors='coerce').fillna(4.5)
+    ext = pd.to_numeric(df.get('exhibition_time', 6.80), errors='coerce').fillna(6.80)
+    df['nat_win_rate'] = nw
+    df['exhibition_time'] = ext
+
+    sub_mask = df['boat_number'] >= 2
+    sub_df = df.loc[sub_mask, ['race_id', 'nat_win_rate', 'adj_motor_rate', 'exhibition_time']]
+    g_sub = sub_df.groupby('race_id', sort=False)
+    s_nw_mean = g_sub['nat_win_rate'].mean()
+    s_nw_std = g_sub['nat_win_rate'].std().replace(0, 0.8).fillna(0.8).clip(lower=0.3)
+    s_ex_mean = g_sub['exhibition_time'].mean()
+    s_ex_std = g_sub['exhibition_time'].std().replace(0, 0.05).fillna(0.05).clip(lower=0.02)
+    s_mo_mean = g_sub['adj_motor_rate'].mean()
+
+    df['sub5_win_z'] = ((nw - df['race_id'].map(s_nw_mean).fillna(4.8)) / df['race_id'].map(s_nw_std).fillna(0.8)).fillna(0.0)
+    df['sub5_ex_z'] = ((df['race_id'].map(s_ex_mean).fillna(6.8) - ext) / df['race_id'].map(s_ex_std).fillna(0.05)).fillna(0.0)
+    df['sub5_motor_diff'] = (df['adj_motor_rate'] - df['race_id'].map(s_mo_mean).fillna(33.3)).fillna(0.0)
+
+    b1_nw = df.loc[df['boat_number'] == 1].set_index('race_id')['nat_win_rate']
+    df['b1_vs_sub5_win_gap'] = (df['race_id'].map(b1_nw).fillna(5.5) - df['race_id'].map(s_nw_mean).fillna(4.8)).fillna(0.0)
+
+    return df
+
+
 def fetch_series_momentum(venue_code: int, racer_ids: list, race_date: str = None, current_times: dict = None) -> dict:
     """
     対象会場・今節（同一会場で過去7日以内〜当日）における出走選手の過去展示タイム履歴をDBから取得し、
@@ -915,11 +995,12 @@ class FeatureEngineer:
         df['wind_direction'] = df['wind_direction'].replace(wind_map_8).astype(str).replace('nan', '無風')
 
         df = df.loc[:, ~df.columns.duplicated()]
-        df = df.sort_values('boat_number').reset_index(drop=True)
-
         for col in df.columns:
-            if col not in ['race_id', 'race_date', 'venue_name', 'prior_results', 'wind_direction', 'branch', 'class', 'racer_class', 'venue_code_y']:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
+            if col not in ['race_id', 'race_date', 'venue_name', 'prior_results', 'wind_direction', 'branch', 'class', 'racer_class', 'venue_code_y', 'racer_name', 'racer_rank']:
+                df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0.0)
+
+        df = add_v4_features(df)
+        df = df.sort_values('boat_number').reset_index(drop=True)
 
         return df
 
@@ -1850,10 +1931,10 @@ else:
     # プリセットモードごとの基本パラメーター設定
     if play_mode == "🏆 ガチ投資（黄金ベースライン）":
         mode_key = "honmei_quant"
-        mode_badge_html = '<span class="badge-win" style="background-color:#00E676; color:#000; font-size:1.0em; padding:5px 12px; font-weight:700;">🏆 ガチ投資モード（黄金ベースライン）</span>'
+        mode_badge_html = '<span class="badge-win" style="background-color:#00E676; color:#000; font-size:1.0em; padding:5px 12px; font-weight:700;">🏆 ガチ投資モード（黄金ベースライン v4.0）</span>'
         default_gk_th = 0.7438
         skip_cluster1 = True
-        default_min_ev = 1.25
+        default_min_ev = 1.20
         default_max_odds = 30.0
         status_success_name = "investment_go"
 
@@ -1962,7 +2043,7 @@ else:
 
         strategy_choice = st.sidebar.radio(
             "資金配分モデル",
-            ["固定ウェイト上限 (Max 5%)", "クォーター・ケリー (Fractional Kelly f=0.25)"],
+            ["固定ウェイト上限 (1点1% / 1R最大2%)", "クォーター・ケリー (Fractional Kelly f=0.25)"],
             index=0
         )
 
@@ -2151,43 +2232,38 @@ else:
         p1_dict_residual = dict(zip(df_feat['boat_number'], p_norm_res))
 
         b1_feat = df_feat[df_feat['boat_number'] == 1]
-        b1_motor_rate = float(b1_feat['motor_rate'].iloc[0]) if (len(b1_feat) > 0 and 'motor_rate' in b1_feat.columns and pd.notna(b1_feat['motor_rate'].iloc[0])) else 0.0
+        b1_motor_rate = float(b1_feat['adj_motor_rate'].iloc[0]) if (len(b1_feat) > 0 and 'adj_motor_rate' in b1_feat.columns and pd.notna(b1_feat['adj_motor_rate'].iloc[0])) else (
+            float(b1_feat['motor_rate'].iloc[0]) if (len(b1_feat) > 0 and 'motor_rate' in b1_feat.columns and pd.notna(b1_feat['motor_rate'].iloc[0])) else 0.0
+        )
+        is_fresh_motor = bool(float(df_feat['is_fresh_motor_race'].iloc[0]) > 0.5) if ('is_fresh_motor_race' in df_feat.columns and len(df_feat) > 0) else False
         wave_height = float(df_feat['wave_height'].iloc[0]) if ('wave_height' in df_feat.columns and pd.notna(df_feat['wave_height'].iloc[0])) else 0.0
         b1_p_res = float(p1_dict_residual.get(1, 0.0))
         b1_p_mkt = float(p_norm_syn_dict.get(1, 0.0))
         is_cluster1_venue = (venue_code in CLUSTER_1_VENUES)
 
-        # 1.5 新戦略 Triple-Regime Gatekeeper & Sniper Filter (2026年OOT全4四半期黒字・ROI 159.79%)
-        is_regime_a = (not is_cluster1_venue) and (top_boat == 1 and max_p1 >= 0.80 and b1_p_res > b1_p_mkt)
-        is_regime_b = (not is_cluster1_venue) and (top_boat == 1 and b1_p_res >= 0.74 and b1_motor_rate >= 35.0)
-        regime_c_heads = tuple(
-            b for b in (2, 3, 4)
-            if float(p1_dict_residual.get(b, 0.0)) >= 0.35
-            and (float(p1_dict_residual.get(b, 0.0)) - float(p_norm_syn_dict.get(b, 0.0))) >= 0.11
-        )
-        is_regime_c = (len(regime_c_heads) > 0) and not (is_regime_a or is_regime_b)
+        # 1.5 v4.0 Edge Gatekeeper & Sniper Filter (新モーター初期節ノイズ保護 & 3連単セル条件付きRegime A/B)
+        is_regime_a = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1 and max_p1 >= 0.80 and b1_p_res > b1_p_mkt)
+        is_regime_b = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1 and b1_p_res >= 0.74 and b1_motor_rate >= 35.0)
+        regime_c_heads = ()
+        is_regime_c = False
 
         sniper_go = False
         sniper_node = ""
         hybrid_alpha = 0.0
         if is_regime_a:
             sniper_go = True
-            sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (Hybrid 2nd/3rd α=0.80)"
+            sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (v4.0 Cell-3rd α=0.80)"
             hybrid_alpha = 0.80
         elif is_regime_b:
             sniper_go = True
-            sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (Hybrid 2nd/3rd α=0.70)"
+            sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (v4.0 Cell-3rd α=0.70)"
             hybrid_alpha = 0.70
-        elif is_regime_c:
-            sniper_go = True
-            heads_str = ",".join(f"{b}号艇" for b in regime_c_heads)
-            sniper_node = f"Regime C: 逆転スナイプ [{heads_str}→1号艇2着残し] (Overlay>=11%)"
-            hybrid_alpha = 0.0
-            if use_cluster_auto:
-                d2_effective, d3_effective = 0.70, 0.80
 
         if gatekeeper_th > 0.0:
-            if not sniper_go:
+            if is_fresh_motor:
+                st.warning(f"🔧 **【新モーター初期節ノイズ保護スキップ】** モーター2連率に0%/50%極端値が検知されたため投資を保護スキップしました (平滑化Motor={b1_motor_rate:.1f}%)")
+                st.stop()
+            elif not sniper_go:
                 st.warning(f"🎯 **【Sniper Filter 見送り】** 条件未達のため投資スキップ (P1={max_p1:.2%}, ResP1={b1_p_res:.1%}, MktP1={b1_p_mkt:.1%}, Motor={b1_motor_rate:.1f}%)")
                 try:
                     db_manager.save_race_prediction(
@@ -2202,7 +2278,7 @@ else:
             else:
                 st.success(f"🎯 **【Sniper Filter 通過】** [{sniper_node}] (P1={max_p1:.2%}, ResP1={b1_p_res:.1%}, MktP1={b1_p_mkt:.1%}, Motor={b1_motor_rate:.1f}%)")
 
-        # Benter 展開 & 条件付き2・3着ハイブリッド統合
+        # Benter 展開 & v4.0 3連単セル条件付き残差ハイブリッド統合
         benter_probs, _, _ = calculate_benter_probs(
             p1_dict_residual,
             d2=d2_effective,
@@ -2215,29 +2291,43 @@ else:
             try:
                 model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
                 model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
-                boats_arr = df_feat['boat_number'].to_numpy(dtype=int)
+                boats_arr = [int(b) for b in df_feat['boat_number'].to_numpy(dtype=int)]
                 syn_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
-                syn_by_b = {int(boats_arr[i]): float(syn_arr[i]) for i in range(len(boats_arr))}
-                sub_sum5 = float(sum(v for b, v in syn_by_b.items() if b >= 2))
-                p_sub5 = np.where(sub_sum5 > 0, syn_arr / max(sub_sum5, 1e-9), 0.20)
-                init_sub5 = probs_to_init_scores(p_sub5, clip_eps=1e-4)
+                syn_by_b = {boats_arr[i]: float(syn_arr[i]) for i in range(len(boats_arr))}
+                mkt2_by_b = {b: 0.0 for b in boats_arr}
+                for ck, ov in all_odds.items():
+                    if ov and ov > 0 and ck.startswith('1-'):
+                        ps = ck.split('-')
+                        if len(ps) == 3 and int(ps[1]) in mkt2_by_b:
+                            mkt2_by_b[int(ps[1])] += 1.0 / float(ov)
                 df_2 = prepare_features_for_model(df_feat, model_2nd)
                 df_3 = prepare_features_for_model(df_feat, model_3rd)
-                p_c2 = 1.0 / (1.0 + np.exp(-np.clip(model_2nd.predict(df_2, raw_score=True) + init_sub5, -30, 30)))
+                raw_r2 = model_2nd.predict(df_2, raw_score=True)
                 raw_r3 = model_3rd.predict(df_3, raw_score=True)
-                cond2_d = {int(boats_arr[i]): max(float(p_c2[i]), 1e-9) for i in range(len(boats_arr))}
-                raw_r3_d = {int(boats_arr[i]): float(raw_r3[i]) for i in range(len(boats_arr))}
-                s_c2_b1 = sum(cond2_d[int(b)] for b in boats_arr if int(b) != 1)
-                for b2 in boats_arr:
-                    b2_i = int(b2)
+                r2_d = {boats_arr[i]: float(raw_r2[i]) for i in range(len(boats_arr))}
+                raw_r3_d = {boats_arr[i]: float(raw_r3[i]) for i in range(len(boats_arr))}
+                s2_mkt = sum(mkt2_by_b[b] for b in boats_arr if b != 1)
+                s2_syn = sum(syn_by_b[b] for b in boats_arr if b != 1)
+                cond2_d = {}
+                for b2_i in boats_arr:
                     if b2_i == 1:
                         continue
-                    prob2_c = cond2_d[b2_i] / max(s_c2_b1, 1e-9)
-                    rem4 = [int(b) for b in boats_arr if int(b) != 1 and int(b) != b2_i]
+                    pb2 = np.clip(mkt2_by_b[b2_i] / max(s2_mkt, 1e-9), 1e-4, 1.0 - 1e-4) if s2_mkt > 0 else (
+                        np.clip(syn_by_b[b2_i] / max(s2_syn, 1e-9), 1e-4, 1.0 - 1e-4) if s2_syn > 0 else 0.20
+                    )
+                    cond2_d[b2_i] = max(float(1.0 / (1.0 + np.exp(-np.clip(np.log(pb2 / (1.0 - pb2)) + r2_d[b2_i], -30, 30)))), 1e-9)
+                s_c2_b1 = sum(cond2_d.values())
+                for b2_i, v2 in cond2_d.items():
+                    prob2_c = v2 / max(s_c2_b1, 1e-9)
+                    rem4 = [b for b in boats_arr if b != 1 and b != b2_i]
+                    cell_inv = {b3_i: (1.0 / float(all_odds[f"1-{b2_i}-{b3_i}"]) if all_odds.get(f"1-{b2_i}-{b3_i}", 0) > 0 else 0.0) for b3_i in rem4}
+                    s_cell = sum(cell_inv.values())
                     sub_sum4 = sum(syn_by_b[b] for b in rem4)
                     c3_post = {}
                     for b3_i in rem4:
-                        p_base3 = np.clip(syn_by_b[b3_i] / max(sub_sum4, 1e-9), 1e-4, 1.0 - 1e-4) if sub_sum4 > 0 else 0.25
+                        p_base3 = np.clip(cell_inv[b3_i] / max(s_cell, 1e-9), 1e-4, 1.0 - 1e-4) if s_cell > 0 else (
+                            np.clip(syn_by_b[b3_i] / max(sub_sum4, 1e-9), 1e-4, 1.0 - 1e-4) if sub_sum4 > 0 else 0.25
+                        )
                         z3 = np.log(p_base3 / (1.0 - p_base3)) + raw_r3_d[b3_i]
                         c3_post[b3_i] = max(float(1.0 / (1.0 + np.exp(-np.clip(z3, -30, 30)))), 1e-9)
                     s_c3 = sum(c3_post.values())
@@ -2283,8 +2373,8 @@ else:
                 odds=all_odds,
                 bankroll=float(bankroll),
                 risk_aversion=float(risk_aversion),
-                max_exposure=0.05,
-                max_concentration=0.02,
+                max_exposure=0.02 if mode_key == "honmei_quant" else 0.05,
+                max_concentration=0.01 if mode_key == "honmei_quant" else 0.02,
                 min_ev=float(min_ev),
                 max_odds=float(max_odds),
                 kelly_fraction=kelly_param

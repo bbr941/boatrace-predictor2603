@@ -41,6 +41,9 @@ def preprocess_data(df):
     numeric_cols = df.select_dtypes(include=[np.number]).columns
     df[numeric_cols] = df[numeric_cols].fillna(0.0)
 
+    # v4.0 Edge 拡張特徴量 (新モーターベイズ平滑化・外隣艇まくり圧力・2〜6号艇内相対偏差・2/3着専業率)
+    df = add_v4_features(df)
+
     return df
 
 def add_advanced_features(df):
@@ -143,6 +146,96 @@ def add_advanced_features(df):
         else:
             df['level_adjusted_win_rate'] = 0.0
             df['rank_skill_gap'] = 0.0
+
+    return df
+
+
+def add_v4_features(df):
+    """
+    v4.0 Edge 特徴量生成 (学習時バッチ & 推論時1レース単体の完全一致保証):
+    1. 新モーター交換直後 (0%・50%・100%初期節ノイズ) 検知 & ベイズ平滑化 (is_fresh_motor_race, adj_motor_rate, adj_motor_rank, adj_motor_gap)
+    2. コース別 2着専業率・3着専業率 (course_2nd_only_rate, course_3rd_only_rate)
+    3. 外隣艇 (c+1コース) 早仕掛け被弾圧力 (outer_st_gap, outer_makuri_pressure)
+    4. 2〜6号艇内 相対実力Zスコア・1号艇対相手5艇格差 (sub5_win_z, sub5_ex_z, sub5_motor_diff, b1_vs_sub5_win_gap)
+    """
+    df = df.copy()
+    if 'race_id' not in df.columns:
+        df['race_id'] = 'single_race'
+
+    # --- [1] 新モーター交換初期節ノイズ検知 & ベイズ平滑化 ---
+    mot_series = pd.to_numeric(df.get('motor_rate', 33.0), errors='coerce').fillna(33.0)
+    df['motor_rate'] = mot_series
+    mot = mot_series.to_numpy(dtype=float)
+    is_z = (mot <= 1.0).astype(int)
+    is_ext = (
+        (mot <= 1.0)
+        | np.isclose(mot, 50.0, atol=0.15)
+        | np.isclose(mot, 100.0, atol=0.15)
+        | np.isclose(mot, 33.3, atol=0.2)
+        | np.isclose(mot, 25.0, atol=0.15)
+    ).astype(int)
+    df['_is_z'] = is_z
+    df['_is_ext'] = is_ext
+    rz = df.groupby('race_id', sort=False)['_is_z'].transform('sum').to_numpy()
+    rext = df.groupby('race_id', sort=False)['_is_ext'].transform('sum').to_numpy()
+    rmax = df.groupby('race_id', sort=False)['motor_rate'].transform('max').to_numpy()
+    rmin = df.groupby('race_id', sort=False)['motor_rate'].transform('min').to_numpy()
+
+    fresh_flag = ((rz >= 1) | ((rmax - rmin >= 45.0) & (rext >= 3))).astype(float)
+    w_rel = np.where(rz >= 2, 0.20, np.where(fresh_flag > 0.5, 0.45, 1.0))
+    df['is_fresh_motor_race'] = fresh_flag
+    df['adj_motor_rate'] = w_rel * mot + (1.0 - w_rel) * 33.3
+    df.drop(columns=['_is_z', '_is_ext'], inplace=True)
+
+    df['adj_motor_rank'] = df.groupby('race_id', sort=False)['adj_motor_rate'].rank(ascending=False, method='min')
+    if 'tenji_rank' in df.columns:
+        df['adj_motor_gap'] = (df['adj_motor_rank'] - pd.to_numeric(df['tenji_rank'], errors='coerce').fillna(3.5)).fillna(0.0)
+    else:
+        df['adj_motor_gap'] = 0.0
+
+    # --- [2] コース別 2着専業率・3着専業率 ---
+    c1r = pd.to_numeric(df.get('course_1st_rate', 0.0), errors='coerce').fillna(0.0)
+    c2r = pd.to_numeric(df.get('course_quinella_rate', 0.0), errors='coerce').fillna(0.0)
+    c3r = pd.to_numeric(df.get('course_trifecta_rate', 0.0), errors='coerce').fillna(0.0)
+    df['course_2nd_only_rate'] = np.maximum(0.0, c2r - c1r)
+    df['course_3rd_only_rate'] = np.maximum(0.0, c3r - c2r)
+
+    # --- [3] 外隣艇 (c+1コース) の早仕掛け・まくり被弾圧力 ---
+    sort_col = 'pred_course' if 'pred_course' in df.columns else 'boat_number'
+    df = df.sort_values(['race_id', sort_col]).reset_index(drop=True)
+
+    cst = pd.to_numeric(df.get('corrected_st', 0.18), errors='coerce').fillna(0.18)
+    df['corrected_st'] = cst
+    mak = pd.to_numeric(df.get('makuri_rate', 0.0), errors='coerce').fillna(0.0)
+    df['makuri_rate'] = mak
+    outer_st = df.groupby('race_id', sort=False)['corrected_st'].shift(-1).fillna(cst)
+    outer_mak = df.groupby('race_id', sort=False)['makuri_rate'].shift(-1).fillna(0.0)
+
+    df['outer_st_gap'] = (outer_st - cst).fillna(0.0)
+    df['outer_makuri_pressure'] = (outer_mak * np.maximum(0.0, 0.08 - df['outer_st_gap'])).fillna(0.0)
+
+    # --- [4] 2〜6号艇内 相対実力Zスコア & 1号艇対相手5艇格差 ---
+    df = df.sort_values(['race_id', 'boat_number']).reset_index(drop=True)
+    nw = pd.to_numeric(df.get('nat_win_rate', 4.5), errors='coerce').fillna(4.5)
+    ext = pd.to_numeric(df.get('exhibition_time', 6.80), errors='coerce').fillna(6.80)
+    df['nat_win_rate'] = nw
+    df['exhibition_time'] = ext
+
+    sub_mask = df['boat_number'] >= 2
+    sub_df = df.loc[sub_mask, ['race_id', 'nat_win_rate', 'adj_motor_rate', 'exhibition_time']]
+    g_sub = sub_df.groupby('race_id', sort=False)
+    s_nw_mean = g_sub['nat_win_rate'].mean()
+    s_nw_std = g_sub['nat_win_rate'].std().replace(0, 0.8).fillna(0.8).clip(lower=0.3)
+    s_ex_mean = g_sub['exhibition_time'].mean()
+    s_ex_std = g_sub['exhibition_time'].std().replace(0, 0.05).fillna(0.05).clip(lower=0.02)
+    s_mo_mean = g_sub['adj_motor_rate'].mean()
+
+    df['sub5_win_z'] = ((nw - df['race_id'].map(s_nw_mean).fillna(4.8)) / df['race_id'].map(s_nw_std).fillna(0.8)).fillna(0.0)
+    df['sub5_ex_z'] = ((df['race_id'].map(s_ex_mean).fillna(6.8) - ext) / df['race_id'].map(s_ex_std).fillna(0.05)).fillna(0.0)
+    df['sub5_motor_diff'] = (df['adj_motor_rate'] - df['race_id'].map(s_mo_mean).fillna(33.3)).fillna(0.0)
+
+    b1_nw = df.loc[df['boat_number'] == 1].set_index('race_id')['nat_win_rate']
+    df['b1_vs_sub5_win_gap'] = (df['race_id'].map(b1_nw).fillna(5.5) - df['race_id'].map(s_nw_mean).fillna(4.8)).fillna(0.0)
 
     return df
 
