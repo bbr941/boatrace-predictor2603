@@ -14,6 +14,13 @@ import pandas as pd
 import numpy as np
 import lightgbm as lgb
 from sklearn.metrics import log_loss, roc_auc_score, brier_score_loss
+try:
+    from catboost import CatBoostClassifier, Pool as CatBoostPool
+    _HAS_CATBOOST = True
+except Exception:
+    CatBoostClassifier = None
+    CatBoostPool = None
+    _HAS_CATBOOST = False
 
 import train_model
 from odds_normalizer import probs_to_init_scores, odds_to_normalized_probs
@@ -437,7 +444,22 @@ def train_residual_model(
         d_full_3 = lgb.Dataset(sub_all_3[features], label=(sub_all_3['rank'] == 3).astype(int).to_numpy(), init_score=probs_to_init_scores(p3_a, clip_eps=1e-4))
         m3_full = lgb.train(params_sub, d_full_3, num_boost_round=r3_rounds)
         m3_full.save_model('model_3rd.txt')
-        print(f"  ✅ [REFIT FULL] 本番用全期間モデル保存完了: {model_output_path}, model_2nd.txt, model_3rd.txt\n", flush=True)
+        if _HAS_CATBOOST:
+            cat_cols = [c for c in features if str(df_with_cm[c].dtype) == 'category']
+            df_cb_all = df_with_cm[features].copy()
+            for c in cat_cols:
+                df_cb_all[c] = df_cb_all[c].astype(str)
+            print(f"  🔄 [REFIT FULL - CatBoost] v5.0 異種混合アンサンブル用 CatBoost 3モデルを学習中 (cat_cols={cat_cols})...", flush=True)
+            c1_f = CatBoostClassifier(iterations=max(120, int(round(r1_rounds * 1.4))), learning_rate=0.04, depth=6, l2_leaf_reg=5.0, loss_function='Logloss', random_seed=42, thread_count=-1, verbose=False)
+            c1_f.fit(CatBoostPool(df_cb_all, label=df_with_cm['target_binary'].to_numpy(), baseline=df_with_cm['init_score'].to_numpy(), cat_features=cat_cols), verbose=False)
+            c1_f.save_model('model_residual_cat.cbm')
+            c2_f = CatBoostClassifier(iterations=max(80, int(round(r2_rounds * 1.4))), learning_rate=0.04, depth=5, l2_leaf_reg=5.0, loss_function='Logloss', random_seed=42, thread_count=-1, verbose=False)
+            c2_f.fit(CatBoostPool(df_cb_all.loc[sub_all_2.index], label=(sub_all_2['rank'] == 2).astype(int).to_numpy(), baseline=probs_to_init_scores(p2_a, clip_eps=1e-4), cat_features=cat_cols), verbose=False)
+            c2_f.save_model('model_2nd_cat.cbm')
+            c3_f = CatBoostClassifier(iterations=max(80, int(round(r3_rounds * 1.4))), learning_rate=0.04, depth=5, l2_leaf_reg=5.0, loss_function='Logloss', random_seed=42, thread_count=-1, verbose=False)
+            c3_f.fit(CatBoostPool(df_cb_all.loc[sub_all_3.index], label=(sub_all_3['rank'] == 3).astype(int).to_numpy(), baseline=probs_to_init_scores(p3_a, clip_eps=1e-4), cat_features=cat_cols), verbose=False)
+            c3_f.save_model('model_3rd_cat.cbm')
+        print(f"  ✅ [REFIT FULL] 本番用全期間モデル保存完了: {model_output_path}, model_2nd.txt, model_3rd.txt (+ CatBoost .cbm)\n", flush=True)
         model = m1_full
 
     return model, feat_imp

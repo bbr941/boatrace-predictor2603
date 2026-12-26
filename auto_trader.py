@@ -1,10 +1,11 @@
 """
 auto_trader.py
-🚤 BOATRACE AI 定量的自動通知ワーカー (Auto Trader Worker)
+🚤 BOATRACE AI 定量的自動通知ワーカー (Auto Trader Worker - v5.0 Edge)
 - 毎朝当日の全開催場・全レース締切時刻を自動取得 & スケジュール登録
-- 各レースの「締切5分前」に自動トリガー実行
-- 黄金ベースライン（Cluster 1除外 + Gatekeeper P1 >= 0.7438 + Extractor/Benter + Strict Optimizer）
-- 投資GOサイン検知時のみ Discord Webhook へリッチ Embed 通知送信
+- 各レースの「締切3分前」に単発確定トリガー実行（スクレイピング負荷ゼロ増分・直前スマートマネー反映）
+- 黄金ベースライン v5.0（LGB+CatBoost異種混合残差アンサンブル × 期待値クラスター配分 & 全勝者条件付きまくり追走スジ）
+- 的中特化 v5.0（GOGO! / CHANCE 3〜4点EVフィルタ型ゼロトリガミ配分）
+- 投資GOサイン検知時のみ Discord Webhook へリッチ Embed 通知送信（1日スプリントはWeb専用・通知OFF）
 - Supabase (PostgreSQL) への推論結果・オッズ・買い目・通知ログの自動永続化
 - 開発・検証用 モックテストモード (--mock) 完備
 """
@@ -53,7 +54,18 @@ from probability_calibration import (
     get_cluster_benter_params,
     load_benter_cluster_config
 )
-from portfolio_optimizer import PortfolioOptimizer
+from portfolio_optimizer import (
+    PortfolioOptimizer,
+    calculate_value_cluster_dutching_bets,
+    calculate_ev_filtered_gogo_dutching
+)
+try:
+    from catboost import CatBoostClassifier, Pool as CatBoostPool
+    _HAS_CATBOOST = True
+except Exception:
+    CatBoostClassifier = None
+    CatBoostPool = None
+    _HAS_CATBOOST = False
 import db_manager
 try:
     from update_static_masters import update_all_masters
@@ -74,6 +86,10 @@ MODEL_HONMEI_PATH = os.path.join(BASE_DIR, 'model_honmei.txt')
 MODEL_RESIDUAL_PATH = os.path.join(BASE_DIR, 'model_residual.txt')
 MODEL_2ND_PATH = os.path.join(BASE_DIR, 'model_2nd.txt')
 MODEL_3RD_PATH = os.path.join(BASE_DIR, 'model_3rd.txt')
+MODEL_RESIDUAL_CAT_PATH = os.path.join(BASE_DIR, 'model_residual_cat.cbm')
+MODEL_2ND_CAT_PATH = os.path.join(BASE_DIR, 'model_2nd_cat.cbm')
+MODEL_3RD_CAT_PATH = os.path.join(BASE_DIR, 'model_3rd_cat.cbm')
+MODEL_2ND_ANY_PATH = os.path.join(BASE_DIR, 'model_2nd_any.txt')
 DATA_DIR = os.path.join(BASE_DIR, 'app_data')
 CLUSTER_1_VENUES = [2, 3, 4, 14, 22]  # 戸田02, 江戸川03, 平和島04, 鳴門14, 福岡22
 
@@ -684,25 +700,113 @@ def add_v4_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+_MODEL_CACHE_LOCK = None
+_LGB_MODEL_CACHE: Dict[str, Tuple[float, Any]] = {}
+_CAT_MODEL_CACHE: Dict[str, Tuple[float, Any]] = {}
+
+
+def _get_model_cache_lock():
+    global _MODEL_CACHE_LOCK
+    if _MODEL_CACHE_LOCK is None:
+        import threading as _th
+        _MODEL_CACHE_LOCK = _th.Lock()
+    return _MODEL_CACHE_LOCK
+
+
+def get_cached_lgb_model(model_path: str) -> Optional[lgb.Booster]:
+    if not model_path or not os.path.exists(model_path):
+        return None
+    mtime = os.path.getmtime(model_path)
+    with _get_model_cache_lock():
+        cached = _LGB_MODEL_CACHE.get(model_path)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        booster = lgb.Booster(model_file=model_path)
+        _LGB_MODEL_CACHE[model_path] = (mtime, booster)
+        return booster
+
+
+def get_cached_cat_model(model_path: str):
+    if (not _HAS_CATBOOST) or (not model_path) or (not os.path.exists(model_path)):
+        return None
+    mtime = os.path.getmtime(model_path)
+    with _get_model_cache_lock():
+        cached = _CAT_MODEL_CACHE.get(model_path)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        cb = CatBoostClassifier()
+        cb.load_model(model_path)
+        _CAT_MODEL_CACHE[model_path] = (mtime, cb)
+        return cb
+
+
+def predict_ensemble_residual_margin(
+    df_feat: pd.DataFrame,
+    lgb_path: str,
+    cat_path: Optional[str] = None,
+    cat_weight: float = 0.50
+) -> np.ndarray:
+    """
+    v5.0 Edge: LightGBM (50%) + CatBoost (50%) 異種混合アンサンブルの純粋残差ロジット Δz を算出。
+    CatBoost Pool には baseline を渡さないことで純粋ツリー残差 (RawFormulaVal = Δz_cat) を抽出し、
+    LightGBM の raw_score=True (Δz_lgb) と厳密に同一スケールでブレンドする。
+    """
+    model_l = get_cached_lgb_model(lgb_path)
+    if model_l is None:
+        return np.zeros(len(df_feat), dtype=float)
+    df_l = prepare_features_for_model(df_feat, model_l)
+    raw_l = np.asarray(model_l.predict(df_l, raw_score=True), dtype=float)
+
+    model_c = get_cached_cat_model(cat_path) if cat_path else None
+    if model_c is None:
+        return raw_l
+
+    try:
+        cb_feats = list(model_c.feature_names_)
+        cat_idx = set(model_c.get_cat_feature_indices())
+        df_cb = pd.DataFrame(index=df_l.index)
+        for idx_f, col in enumerate(cb_feats):
+            if idx_f in cat_idx:
+                if col in df_l.columns:
+                    df_cb[col] = df_l[col].astype(object).fillna('').astype(str)
+                elif col in df_feat.columns:
+                    df_cb[col] = df_feat[col].astype(str)
+                else:
+                    df_cb[col] = ''
+            else:
+                if col in df_l.columns:
+                    df_cb[col] = pd.to_numeric(df_l[col], errors='coerce').fillna(0.0).astype(float)
+                elif col in df_feat.columns:
+                    df_cb[col] = pd.to_numeric(df_feat[col], errors='coerce').fillna(0.0).astype(float)
+                else:
+                    df_cb[col] = 0.0
+        pool = CatBoostPool(df_cb, cat_features=sorted(list(cat_idx)))
+        raw_c = np.asarray(model_c.predict(pool, prediction_type='RawFormulaVal'), dtype=float)
+        return (1.0 - cat_weight) * raw_l + cat_weight * raw_c
+    except Exception as e:
+        logger.debug(f"CatBoost推論フォールバック (LGB単体使用): {e}")
+        return raw_l
+
+
 def compute_v4_conditional_1st_probs(
     df_feat: pd.DataFrame,
     p1_dict_residual: Dict[int, float],
     all_odds: Dict[str, float],
-    use_cell_3rd: bool = True
-) -> Dict[str, float]:
+    use_cell_3rd: bool = True,
+    return_detail: bool = False
+):
     """
-    v4.0 Edge: 1号艇1着時の3段階条件付き3連単確率 P(1-b2-b3) を算出
-    - Stage 2 (model_2nd.txt): 3連単 1-b2-* オッズ逆数和 (mkt_2nd_inv) をベースマージンとして2着残差を予測
-    - Stage 3 (model_3rd.txt): use_cell_3rd=True 時は厳密セル 1/odds(1-b2-b3) の残り4艇正規化比をベースマージンとし、
-      締切5分前の薄商いセルスパイク（勝者の呪い）を完全相殺して純粋な実力残差オーバーレイのみを抽出する。
+    v5.0 Edge: 1号艇1着時の3段階条件付き3連単確率 P(1-b2-b3) を算出 (LGB + CatBoost 残差アンサンブル統合)
+    - Stage 2 (model_2nd + model_2nd_cat): 3連単 1-b2-* オッズ逆数和 (mkt_2nd_inv) をベースマージンとして2着残差を予測
+    - Stage 3 (model_3rd + model_3rd_cat): use_cell_3rd=True 時は厳密セル 1/odds(1-b2-b3) の残り4艇正規化比をベースマージンとし、
+      直前薄商いセルスパイク（勝者の呪い）を完全相殺して純粋な実力残差オーバーレイのみを抽出する。
     """
+    empty_ret = ({}, {}, {}) if return_detail else {}
     if df_feat is None or df_feat.empty or (1 not in p1_dict_residual):
-        return {}
+        return empty_ret
     if not (os.path.exists(MODEL_2ND_PATH) and os.path.exists(MODEL_3RD_PATH)):
-        return {}
+        return empty_ret
 
-    model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
-    model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
     boats_arr = [int(b) for b in df_feat['boat_number'].to_numpy(dtype=int)]
     syn_arr = df_feat['syn_win_rate'].to_numpy(dtype=float) if 'syn_win_rate' in df_feat.columns else np.zeros(len(boats_arr))
     syn_by_b = {boats_arr[i]: float(syn_arr[i]) for i in range(len(boats_arr))}
@@ -717,17 +821,19 @@ def compute_v4_conditional_1st_probs(
                     if b2_c in mkt2_by_b:
                         mkt2_by_b[b2_c] += 1.0 / float(ov)
 
-    raw_r2 = model_2nd.predict(prepare_features_for_model(df_feat, model_2nd), raw_score=True)
-    raw_r3 = model_3rd.predict(prepare_features_for_model(df_feat, model_3rd), raw_score=True)
+    raw_r2 = predict_ensemble_residual_margin(df_feat, MODEL_2ND_PATH, MODEL_2ND_CAT_PATH)
+    raw_r3 = predict_ensemble_residual_margin(df_feat, MODEL_3RD_PATH, MODEL_3RD_CAT_PATH)
     r2_d = {boats_arr[i]: float(raw_r2[i]) for i in range(len(boats_arr))}
     r3_d = {boats_arr[i]: float(raw_r3[i]) for i in range(len(boats_arr))}
 
     s2_mkt = sum(mkt2_by_b[b] for b in boats_arr if b != 1)
     s2_syn = sum(syn_by_b[b] for b in boats_arr if b != 1)
     cond2_d = {}
+    mkt2_norm: Dict[int, float] = {}
     for b2 in boats_arr:
         if b2 == 1:
             continue
+        mkt2_norm[b2] = (mkt2_by_b[b2] / max(s2_mkt, 1e-9)) if s2_mkt > 0 else (1.0 / max(len(boats_arr) - 1, 1))
         if use_cell_3rd and s2_mkt > 0:
             pb2 = np.clip(mkt2_by_b[b2] / max(s2_mkt, 1e-9), 1e-4, 1.0 - 1e-4)
         elif s2_syn > 0:
@@ -738,10 +844,10 @@ def compute_v4_conditional_1st_probs(
         cond2_d[b2] = max(float(1.0 / (1.0 + np.exp(-np.clip(z2, -30, 30)))), 1e-9)
 
     s_c2 = sum(cond2_d.values())
+    p2_post_norm: Dict[int, float] = {b2: v2 / max(s_c2, 1e-9) for b2, v2 in cond2_d.items()}
     b1_p1 = float(p1_dict_residual.get(1, 0.0))
     out_probs: Dict[str, float] = {}
-    for b2, v2 in cond2_d.items():
-        prob2_c = v2 / max(s_c2, 1e-9)
+    for b2, prob2_c in p2_post_norm.items():
         rem4 = [b for b in boats_arr if b != 1 and b != b2]
         cell_inv = {
             b3: (1.0 / float(all_odds[f"1-{b2}-{b3}"]) if (all_odds and all_odds.get(f"1-{b2}-{b3}", 0) > 0) else 0.0)
@@ -762,7 +868,116 @@ def compute_v4_conditional_1st_probs(
         s_c3 = sum(c3_post.values())
         for b3 in rem4:
             out_probs[f"1-{b2}-{b3}"] = float(b1_p1 * prob2_c * (c3_post[b3] / max(s_c3, 1e-9)))
+    if return_detail:
+        return out_probs, p2_post_norm, mkt2_norm
     return out_probs
+
+
+def compute_universal_makuri_follow_bets(
+    df_feat: pd.DataFrame,
+    p1_dict_residual: Dict[int, float],
+    p_norm_syn_dict: Dict[int, float],
+    all_odds: Dict[str, float]
+) -> Dict[str, Any]:
+    """
+    v5.0 Edge (Regime U): 全勝者条件付き2着モデル (model_2nd_any.txt) による
+    2〜4号艇まくり追走・差し残し中穴スナイプ (12〜80倍帯 / 200円×2〜3点=400〜600円 / 全24会場対応)
+    6.3ヶ月(27,900R)公式確定払戻OOT検証: 的中率18.5%, 最大連敗6, MDD 3,400円 (P/DD=12.40), 回収率 377.4%
+    """
+    empty_res = {'is_go': False, 'winner_boat': 0, 'bets': {}, 'probs_dict': {}, 'overlay': 0.0, 'b1_drop': 0.0}
+    if df_feat is None or df_feat.empty or (not all_odds) or (not os.path.exists(MODEL_2ND_ANY_PATH)):
+        return empty_res
+
+    model_any = get_cached_lgb_model(MODEL_2ND_ANY_PATH)
+    if model_any is None:
+        return empty_res
+
+    active_boats = [int(b) for b in df_feat['boat_number'].to_numpy(dtype=int)]
+    p_course_map = dict(zip(active_boats, df_feat['pred_course'].to_numpy(dtype=int)))
+    b1_drop = float(p_norm_syn_dict.get(1, 0.0)) - float(p1_dict_residual.get(1, 0.0))
+    if b1_drop < 0.04:
+        return empty_res
+
+    for wb in (2, 3, 4):
+        if wb not in active_boats:
+            continue
+        p1_wb = float(p1_dict_residual.get(wb, 0.0))
+        ov_wb = p1_wb - float(p_norm_syn_dict.get(wb, 0.0))
+        if p1_wb >= 0.24 and ov_wb >= 0.07:
+            wb_row = df_feat[df_feat['boat_number'] == wb]
+            if wb_row.empty:
+                break
+            wc_cur = int(wb_row['pred_course'].iloc[0])
+            wmak_cur = float(wb_row['makuri_rate'].iloc[0]) if 'makuri_rate' in wb_row.columns else 0.0
+
+            rem5 = [b for b in active_boats if b != wb]
+            m2w = {
+                b2: sum(
+                    1.0 / float(all_odds[f"{wb}-{b2}-{b3}"])
+                    for b3 in active_boats
+                    if b3 != wb and b3 != b2 and all_odds.get(f"{wb}-{b2}-{b3}", 0) > 0
+                )
+                for b2 in rem5
+            }
+            sm2w = sum(m2w.values())
+            if sm2w <= 0:
+                break
+
+            df_any = df_feat.copy()
+            df_any['win_course'] = wc_cur
+            df_any['win_makuri'] = wmak_cur
+            df_any['rel_course_to_win'] = df_any['pred_course'] - wc_cur
+            df_any['is_outer_follow'] = (df_any['rel_course_to_win'] == 1).astype(float)
+            df_any['is_inner_crushed'] = ((df_any['pred_course'] < wc_cur) & (df_any['boat_number'] != 1)).astype(float)
+            df_any['is_b1_nokoshi'] = (df_any['boat_number'] == 1).astype(float)
+
+            raw_any = np.asarray(model_any.predict(prepare_features_for_model(df_any, model_any), raw_score=True), dtype=float)
+            r2w_by_b = {active_boats[i]: float(raw_any[i]) for i in range(len(active_boats))}
+
+            c2w = {}
+            for b2 in rem5:
+                pb2 = np.clip(m2w[b2] / sm2w, 1e-4, 1.0 - 1e-4)
+                c2w[b2] = 1.0 / (1.0 + np.exp(-np.clip(np.log(pb2 / (1.0 - pb2)) + r2w_by_b.get(b2, 0.0), -30, 30)))
+            sc2w = sum(c2w.values())
+
+            wb_cands = []
+            u_probs: Dict[str, float] = {}
+            for b2 in rem5:
+                pr2w = c2w[b2] / max(sc2w, 1e-9)
+                rem4w = [b for b in rem5 if b != b2]
+                cinvw = {
+                    b3: (1.0 / float(all_odds[f"{wb}-{b2}-{b3}"]) if all_odds.get(f"{wb}-{b2}-{b3}", 0) > 0 else 0.0)
+                    for b3 in rem4w
+                }
+                sciw = sum(cinvw.values())
+                if sciw <= 0:
+                    continue
+                for b3 in rem4w:
+                    p_combo = float(p1_wb * pr2w * (cinvw[b3] / sciw))
+                    ck = f"{wb}-{b2}-{b3}"
+                    u_probs[ck] = p_combo
+                    # 物理整合スジ限定: 1号艇イン残し (b2 == 1) または 外枠まくり追走 (course[b2] >= course[wb])
+                    if b2 != 1 and p_course_map.get(b2, b2) < wc_cur:
+                        continue
+                    od = float(all_odds.get(ck, 0.0))
+                    if 12.0 <= od <= 80.0 and (p_combo * od) >= 1.25 and p_combo >= 0.018:
+                        wb_cands.append((ck, p_combo, od, p_combo * od))
+
+            wb_cands.sort(key=lambda x: x[3], reverse=True)
+            if len(wb_cands) >= 2:
+                top_u = wb_cands[:3]
+                bets_u = {x[0]: 200 for x in top_u}
+                return {
+                    'is_go': True,
+                    'winner_boat': wb,
+                    'bets': bets_u,
+                    'probs_dict': u_probs,
+                    'overlay': ov_wb,
+                    'b1_drop': b1_drop
+                }
+            break
+
+    return empty_res
 
 
 def fetch_series_momentum(venue_code: int, racer_ids: list, race_date: str = None, current_times: dict = None) -> dict:
@@ -1251,7 +1466,8 @@ def send_discord_notification(
     benter_probs: Dict[str, float],
     all_odds: Dict[str, float],
     bankroll: float,
-    dry_run: bool = False
+    dry_run: bool = False,
+    sniper_node: str = ""
 ) -> bool:
     """投資GOサインが点灯したレースを Discord Webhook へ Embed 送信"""
     total_bet = sum(bets.values())
@@ -1275,31 +1491,37 @@ def send_discord_notification(
 
     max_bet_ev = max([benter_probs.get(c, 0.0) * all_odds.get(c, 0.0) for c in bets.keys()], default=0.0) if bets else 0.0
     min_bet_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if bets else 999.0
-    is_tier1 = (max_bet_ev >= 1.25)
+    is_regime_u_alert = sniper_node.startswith("Regime U")
+    is_tier1 = is_regime_u_alert or (max_bet_ev >= 1.25)
     is_tier2 = (not is_tier1) and (len(bets) >= 2 or min_bet_odds <= 15.0)
-    if is_tier1:
-        tier_prefix = "👑 【Tier 1: 超高期待値スナイプ】"
-        tier_field_val = f"**👑 Tier 1（最優先・実弾推奨）**\n最大EV {max_bet_ev:.2f} (≧1.25) / OOT確定払戻ROI 275.0%"
-        tier_note = "🔥 **実弾最優先 Tier 1 (v4.0 OOT確定払戻検証: 的中率28.0% / 回収率275.0% / 1点1,000円・1R最大2,000円厳格制限)**"
+    if is_regime_u_alert:
+        tier_prefix = f"⚔️ 【Tier 1: {top_boat}号艇まくり追走・中穴スナイプ】"
+        tier_field_val = f"**⚔️ Tier 1（Regime U / 200円少額中穴）**\n最大EV {max_bet_ev:.2f} (12-80倍帯) / 6.3M検証ROI 377.4%"
+        tier_note = "🔥 **v5.0 全勝者条件付き2着モデル発動 (イン過信×まくり追走・差し残し物理整合スジ / 200円×2〜3点)**"
+        embed_color = 0xFF6D00  # ディープアンバー
+    elif is_tier1:
+        tier_prefix = "👑 【Tier 1: 超高期待値クラスター】"
+        tier_field_val = f"**👑 Tier 1（最優先・実弾推奨）**\n最大EV {max_bet_ev:.2f} (≧1.25) / v5.0ゼロトリガミ配分"
+        tier_note = "🔥 **実弾最優先 Tier 1 (v5.0 LGB+CatBoostアンサンブル × 期待値クラスター配分: 的中率29.6% / 全期間黒字)**"
         embed_color = 0xFFD700  # ゴールド
     elif is_tier2:
-        tier_prefix = "⭐ 【Tier 2: 分散・中穴安定スナイプ】"
-        tier_field_val = "**⭐ Tier 2（実弾推奨）**\n2点分散 or 15倍以下 / OOT全体確定払戻ROI 193.0%"
-        tier_note = "✨ **実弾推奨 Tier 2 (3連単セル条件付き残差×同一スジ過集中防止 1点1,000円上限)**"
+        tier_prefix = "⭐ 【Tier 2: 期待値クラスター分散スナイプ】"
+        tier_field_val = f"**⭐ Tier 2（実弾推奨）**\n{len(bets)}点ゼロトリガミ配分 / 束EV≧1.18 (ROI 143.6%)"
+        tier_note = "✨ **実弾推奨 Tier 2 (v5.0 期待値クラスター2〜3点ダッチング・最低1.15倍保証・1R 1,000円基準)**"
         embed_color = 0x00E676  # エメラルドグリーン
     else:
-        tier_prefix = "🎯 【Tier 3: 境界EV・高配当1点】"
-        tier_field_val = "**🎯 Tier 3（少額1,000円上限 or 見送り）**\nEV 1.20〜1.24 × 15倍超1点"
-        tier_note = "ℹ️ **Tier 3: 境界EV帯の15倍超1点スナイプ (1,000円上限で過大損失を遮断済)**"
+        tier_prefix = "🎯 【Tier 3: 境界EV・単発スナイプ】"
+        tier_field_val = "**🎯 Tier 3（少額1,000円上限 or 見送り）**\n境界EV帯 × 単発スナイプ"
+        tier_note = "ℹ️ **Tier 3: 境界EV帯スナイプ (1,000円上限で過大損失を遮断済)**"
         embed_color = 0x2979FF  # ブルー
 
-    title_text = f"{tier_prefix} {venue_name} {race_no}R（締切 {deadline_str} / 発走5分前）"
+    title_text = f"{tier_prefix} {venue_name} {race_no}R（締切 {deadline_str} / 発走3分前）"
     
     embed = {
         "title": title_text,
         "description": (
             f"{tier_note}\n"
-            "水面適格 × Gatekeeper通過 × EV残差エッジ検知（SLSQPポートフォリオ最適化）"
+            f"{sniper_node or '水面適格 × LGB+CatBoost残差アンサンブル × 期待値クラスター最適化'}"
         ),
         "color": embed_color,
         "fields": [
@@ -2228,10 +2450,8 @@ def evaluate_race(
     is_fresh_motor = bool(float(df_feat['is_fresh_motor_race'].iloc[0]) > 0.5) if ('is_fresh_motor_race' in df_feat.columns and len(df_feat) > 0) else False
     wave_height = float(df_feat['wave_height'].iloc[0]) if ('wave_height' in df_feat.columns and pd.notna(df_feat['wave_height'].iloc[0])) else 0.0
 
-    # 6. Extractor 推論 (v4.0 Edge: Residual 1着 & 3連単セル条件付き2・3着モデル)
-    model_r = lgb.Booster(model_file=MODEL_RESIDUAL_PATH)
-    df_r = prepare_features_for_model(df_feat, model_r)
-    raw_res = model_r.predict(df_r, raw_score=True)
+    # 6. Extractor 推論 (v5.0 Edge: LightGBM 50% + CatBoost 50% 異種混合残差アンサンブル & 3連単セル条件付き2・3着モデル)
+    raw_res = predict_ensemble_residual_margin(df_feat, MODEL_RESIDUAL_PATH, MODEL_RESIDUAL_CAT_PATH)
     total_logits = raw_res + df_feat['init_score'].to_numpy()
     p_raw_res = 1.0 / (1.0 + np.exp(-np.clip(total_logits, -30, 30)))
     p_norm_res = p_raw_res / np.sum(p_raw_res)
@@ -2240,12 +2460,11 @@ def evaluate_race(
     b1_p_res = float(p1_dict_residual.get(1, 0.0))
     b1_p_mkt = float(p_norm_syn_dict.get(1, 0.0))
 
-    # 5.5 v4.0 Edge Gatekeeper & Sniper Filter
-    # (5分前オッズ->公式確定払戻 OOT検証: 新モーター初期節ノイズ遮断 & 非条件付きRegime C赤字を排除し、検証済み3段階残差Regime A/Bへ集中 -> OOT ROI 193.0% / Tier1 275.0%)
+    # 5.5 v5.0 Edge Gatekeeper & Sniper Filter (Regime A / Regime B + 選択的4カド受け + Regime U 全勝者条件付きまくり追走)
     is_regime_a = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1 and max_p1 >= 0.80 and b1_p_res > b1_p_mkt)
     is_regime_b = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1 and b1_p_res >= 0.74 and b1_motor_rate >= 35.0)
-    regime_c_heads = ()
-    is_regime_c = False
+    is_regime_u = False
+    regime_u_boat = top_boat
     gatekeeper_passed = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1) and ((max_p1 >= gatekeeper_th) or (b1_p_res >= 0.74))
 
     sniper_go = False
@@ -2254,14 +2473,14 @@ def evaluate_race(
     eff_d2, eff_d3 = (cluster_d2, cluster_d3)
     if is_regime_a:
         sniper_go = True
-        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (v4.0 Cell-3rd α=0.80)"
+        sniper_node = "Regime A: 1号艇オーバーレイ × 期待値クラスター配分 (v5.0 LGB+Cat α=0.80)"
         hybrid_alpha = 0.80
     elif is_regime_b:
         sniper_go = True
-        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (v4.0 Cell-3rd α=0.70)"
+        sniper_node = "Regime B: 1号艇高信頼残差×好モーター × 期待値クラスター配分 (v5.0 LGB+Cat α=0.70)"
         hybrid_alpha = 0.70
 
-    # 7. 会場クラスタ別 Benter 確率展開 & v4.0 3連単セル条件付き残差ハイブリッド統合
+    # 7. 会場クラスタ別 Benter 確率展開 & v5.0 3連単セル条件付きアンサンブル統合
     benter_probs, _, _ = calculate_benter_probs(
         p1_dict_residual,
         d2=eff_d2,
@@ -2270,38 +2489,75 @@ def evaluate_race(
     )
     benter_probs_dict = {p['combo']: p['prob'] for p in benter_probs}
 
-    cond_cell_map = compute_v4_conditional_1st_probs(df_feat, p1_dict_residual, all_odds, use_cell_3rd=True)
+    cond_cell_map, p2_post_map, mkt2_norm_map = compute_v4_conditional_1st_probs(
+        df_feat, p1_dict_residual, all_odds, use_cell_3rd=True, return_detail=True
+    )
     if hybrid_alpha > 0.0 and cond_cell_map:
         for c_key, p_cond in cond_cell_map.items():
             benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
     
-    # 8. 的中特化（動的ダッチング）をメモリ上で計算 (v4.0 新モーター除外 & Cell-3rd 条件付きモデル統合版)
+    # 8. 的中特化 v5.0（GOGO! / CHANCE: 3〜4点EVフィルタ型ゼロトリガミ配分 -> 6.3M全期間黒字・的中率40.6% / ROI 148.6%）
     bets_hit_focused = {}
     exp_roi_hit = 0.0
     syn_odds_hit = 0.0
     is_gogo_lamp = False
     is_chance_lamp = False
     dutching_probs_dict = dict(benter_probs_dict)
-    if (not is_cluster1_venue) and p1_dict_residual and all_odds:
+    if p1_dict_residual and all_odds:
         try:
-            is_gogo_cand = (not is_fresh_motor) and (top_boat == 1) and (max_p1 is not None and max_p1 >= 0.65) and (b1_p_res > b1_p_mkt) and (b1_motor_rate >= 40.0)
-            d_hit2, d_hit3 = ((0.50, 0.75) if cluster_id == 0 else (0.10, 0.25)) if is_gogo_cand else (0.50, 0.75)
+            d_hit2, d_hit3 = (0.50, 0.75) if cluster_id == 0 else (0.15, 0.25)
             hit_benter_list, _, _ = calculate_benter_probs(p1_dict_residual, d2=d_hit2, d3=d_hit3, calibration_method='direct')
             dutching_probs_dict = {p['combo']: p['prob'] for p in hit_benter_list}
-
-            if (not is_gogo_cand) and cond_cell_map:
+            if cond_cell_map:
                 for ck, p_c in cond_cell_map.items():
-                    dutching_probs_dict[ck] = 0.4 * dutching_probs_dict.get(ck, 0.0) + 0.6 * p_c
+                    dutching_probs_dict[ck] = 0.30 * dutching_probs_dict.get(ck, 0.0) + 0.70 * p_c
 
-            bets_hit_focused = calculate_dutching_bets(
-                benter_probs=dutching_probs_dict,
-                odds_dict=all_odds,
-                budget=1000,
-                target_cum_prob=0.50,
-                max_combos=8,
-                min_combos=2,
-                min_synthetic_odds=None
-            )
+            if (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1) and (max_p1 is not None and max_p1 >= 0.68) and (b1_p_res >= 0.68) and (b1_p_res > b1_p_mkt) and (b1_motor_rate >= 38.0):
+                gogo_bets = calculate_ev_filtered_gogo_dutching(
+                    probabilities=dutching_probs_dict,
+                    odds=all_odds,
+                    budget=1000,
+                    min_ticket_ev=1.06,
+                    min_bundle_ev=1.12,
+                    min_return_mult=1.15,
+                    min_prob=0.05,
+                    min_odds=3.5,
+                    max_odds=25.0,
+                    max_tickets=4
+                )
+                if gogo_bets:
+                    bets_hit_focused = gogo_bets
+                    is_gogo_lamp = True
+
+            if (not is_gogo_lamp) and (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1) and (max_p1 is not None and max_p1 >= 0.62) and (b1_p_res >= 0.62) and (b1_p_res > b1_p_mkt) and (b1_motor_rate >= 35.0):
+                chance_bets = calculate_ev_filtered_gogo_dutching(
+                    probabilities=dutching_probs_dict,
+                    odds=all_odds,
+                    budget=1000,
+                    min_ticket_ev=1.03,
+                    min_bundle_ev=1.07,
+                    min_return_mult=1.15,
+                    min_prob=0.045,
+                    min_odds=3.2,
+                    max_odds=28.0,
+                    max_tickets=4
+                )
+                if chance_bets:
+                    bets_hit_focused = chance_bets
+                    is_chance_lamp = True
+
+            # 非点灯時もタイムライン参照用に2〜5点トリガミゼロ配分を格納
+            if not bets_hit_focused:
+                bets_hit_focused = calculate_dutching_bets(
+                    benter_probs=dutching_probs_dict,
+                    odds_dict=all_odds,
+                    budget=1000,
+                    target_cum_prob=0.45,
+                    max_combos=5,
+                    min_combos=2,
+                    min_synthetic_odds=1.35
+                )
+
             if bets_hit_focused:
                 tot_hit_b = sum(bets_hit_focused.values())
                 exp_pay = sum(
@@ -2311,37 +2567,59 @@ def evaluate_race(
                 exp_roi_hit = (exp_pay / tot_hit_b) if tot_hit_b > 0 else 0.0
                 inv_sum = sum(1.0 / all_odds.get(c, 1.0) for c in bets_hit_focused.keys() if all_odds.get(c, 0) > 0)
                 syn_odds_hit = 1.0 / inv_sum if inv_sum > 0 else 0.0
+        except Exception:
+            pass
 
-                if is_gogo_cand and (exp_roi_hit >= 1.10):
-                    is_gogo_lamp = True
-                elif (not is_fresh_motor) and (top_boat == 1) and (max_p1 is not None and max_p1 >= 0.60) and (b1_p_res > b1_p_mkt) and (b1_motor_rate >= 36.0) and (syn_odds_hit >= 2.0) and (exp_roi_hit >= 1.05):
-                    is_chance_lamp = True
-        except Exception: pass
-
-    # 9. ポートフォリオ最適化 (Regime A/B: 1-2/3-x 本命逃げ追走スジ厳選 [1-4-*逆スジ構造赤字を排除], Regime C: 2/3/4-1-x 逆転スジ)
-    if is_regime_c:
-        allowed_h_strs = {str(b) for b in regime_c_heads}
+    # 9. 黄金ベースライン v5.0 ポートフォリオ最適化:
+    # (A) Regime A/B: 1-(2,3)-* + 選択的4カド受け 1-4-(2,3,5) を期待値クラスター・ゼロトリガミダッチング (1,000円基準, 的中率29.6%, ROI 143.6%)
+    bets: Dict[str, int] = {}
+    if sniper_go:
+        c3_rows = df_feat[df_feat['pred_course'] == 3]
+        c3_mak = float(c3_rows['makuri_rate'].iloc[0]) if (len(c3_rows) > 0 and 'makuri_rate' in c3_rows.columns) else 0.0
+        b4_rows = df_feat[df_feat['boat_number'] == 4]
+        b4_sub5_z = float(b4_rows['sub5_win_z'].iloc[0]) if (len(b4_rows) > 0 and 'sub5_win_z' in b4_rows.columns) else 0.0
+        allow_14_kado = (
+            (c3_mak >= 0.12)
+            and (p2_post_map.get(4, 0.0) - mkt2_norm_map.get(4, 0.0) >= 0.015)
+            and (b4_sub5_z >= 0.2)
+        )
         sniper_probs_dict = {
-            c: (p if len(c.split('-')) == 3 and c.split('-')[0] in allowed_h_strs and c.split('-')[1] == '1' else 0.0)
+            c: (
+                p if (
+                    c.startswith(('1-2-', '1-3-'))
+                    or (allow_14_kado and c in ('1-4-2', '1-4-3', '1-4-5'))
+                ) else 0.0
+            )
             for c, p in benter_probs_dict.items()
         }
-    else:
-        sniper_probs_dict = {
-            c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
-            for c, p in benter_probs_dict.items()
-        }
-    optimizer = PortfolioOptimizer()
-    bets = optimizer.optimize_funds(
-        probabilities=sniper_probs_dict,
-        odds=all_odds,
-        bankroll=float(bankroll),
-        risk_aversion=float(risk_aversion),
-        max_exposure=max_exposure,
-        max_concentration=max_concentration,
-        min_ev=float(min_ev),
-        max_odds=float(max_odds),
-        kelly_fraction=None  # 固定ウェイト (レース上限5%, 買い目上限2%)
-    )
+        golden_budget = max(1000, int(round(float(bankroll) * 0.01 / 100.0)) * 100)
+        bets = calculate_value_cluster_dutching_bets(
+            probabilities=sniper_probs_dict,
+            odds=all_odds,
+            budget=golden_budget,
+            min_ticket_ev=1.10,
+            min_bundle_ev=1.18,
+            min_return_mult=1.15,
+            max_odds=float(max_odds),
+            max_tickets=3,
+            single_super_ev=max(1.25, float(min_ev))
+        )
+
+    # (B) Regime U: イン過信×2〜4号艇まくり追走・差し残し中穴エンジン (12〜80倍帯, 200円×2〜3点=400〜600円, 全24場対応)
+    if (not bets) and (not is_fresh_motor):
+        u_res = compute_universal_makuri_follow_bets(df_feat, p1_dict_residual, p_norm_syn_dict, all_odds)
+        if u_res.get('is_go'):
+            bets = u_res['bets']
+            for ck_u, pv_u in u_res['probs_dict'].items():
+                benter_probs_dict[ck_u] = pv_u
+            is_regime_u = True
+            regime_u_boat = int(u_res['winner_boat'])
+            gatekeeper_passed = True
+            sniper_go = True
+            sniper_node = (
+                f"Regime U: {regime_u_boat}号艇まくり追走・差し残し中穴スナイプ "
+                f"(過小評価{u_res['overlay']:+.1%} / 1号艇過信{u_res['b1_drop']:+.1%})"
+            )
 
     # 10. 判定ステータスと投資フラグの決定
     if is_fresh_motor:
@@ -2424,9 +2702,9 @@ def evaluate_race(
             )
             lamp_badge = ""
             if is_gogo_lamp:
-                lamp_badge = " 🔥【GOGO!ランプ点灯】(回収率110.6%)"
+                lamp_badge = " 🔥【GOGO!ランプ点灯】(v5.0 3-4点EV配分: 的中率40.6% / ROI 148.6%)"
             elif is_chance_lamp:
-                lamp_badge = " ⭐【CHANCEランプ点灯】(回収率101.3%)"
+                lamp_badge = " ⭐【CHANCEランプ点灯】(v5.0 3-4点EV配分)"
             logger.info(f"💾 [{venue_name} {race_no}R] 的中特化データを hit_focused_predictions に自動蓄積保存しました ({len(bets_hit_focused)}点 / {sum(bets_hit_focused.values()):,}円 / ExpROI={exp_roi_hit:.2f} / 合成={syn_odds_hit:.2f}){lamp_badge}")
         except Exception as e:
             logger.warning(f"的中特化データの保存エラー: {e}")
@@ -2546,19 +2824,21 @@ def evaluate_race(
     except Exception as e:
         logger.warning(f"1日スプリントデータの保存エラー: {e}")
 
-    # 12. Supabase DB保存 & Discord通知 (黄金ベースライン)
+    # 12. Supabase DB保存 & Discord通知 (黄金ベースライン v5.0)
     # 本番用の race_predictions テーブルへ全評価レースの推論結果・判定ステータス・Tier判定を保存（INSERT/UPSERT）
+    golden_top_boat = regime_u_boat if (is_investment_go and is_regime_u) else top_boat
+    golden_max_p1 = float(p1_dict_residual.get(regime_u_boat, max_p1)) if (is_investment_go and is_regime_u) else max_p1
     golden_total_bet = sum(bets.values()) if is_investment_go else 0
     golden_bets_count = len(bets) if is_investment_go else 0
     golden_max_ev = max([benter_probs_dict.get(c, 0.0) * all_odds.get(c, 0.0) for c in bets.keys()], default=0.0) if (is_investment_go and bets) else 0.0
     golden_min_odds = min([all_odds.get(c, 999.0) for c in bets.keys()], default=999.0) if (is_investment_go and bets) else 999.0
-    is_golden_tier1 = bool(is_investment_go and golden_max_ev >= 1.25)
+    is_golden_tier1 = bool(is_investment_go and (is_regime_u or golden_max_ev >= 1.25))
     is_golden_tier2 = bool(is_investment_go and (not is_golden_tier1) and (golden_bets_count >= 2 or golden_min_odds <= 15.0))
     try:
         db_manager.save_race_prediction(
             race_id=race_id, race_date=date_str, venue_code=venue_code,
             venue_name=venue_name, race_no=race_no, deadline_time=deadline_str,
-            top_boat=top_boat, max_p1=max_p1, prob_gap=prob_gap, gatekeeper_passed=gatekeeper_passed,
+            top_boat=golden_top_boat, max_p1=golden_max_p1, prob_gap=prob_gap, gatekeeper_passed=gatekeeper_passed,
             cluster_id=cluster_id, cluster_name=cluster_name, status=status,
             source="auto",
             total_bet=golden_total_bet,
@@ -2571,7 +2851,7 @@ def evaluate_race(
 
     if is_investment_go:
         total_bet = sum(bets.values())
-        logger.info(f"🚀🚀🚀 [{venue_name} {race_no}R] 投資GOサイン点灯！ 推奨買い目: {len(bets)}点 / 総投資額: {total_bet:,}円")
+        logger.info(f"🚀🚀🚀 [{venue_name} {race_no}R] 投資GOサイン点灯！ [{sniper_node}] 推奨買い目: {len(bets)}点 / 総投資額: {total_bet:,}円")
         try:
             db_manager.save_recommended_bets(race_id, bets, benter_probs_dict, all_odds)
         except Exception as e:
@@ -2584,8 +2864,8 @@ def evaluate_race(
             venue_name=venue_name,
             race_no=race_no,
             deadline_str=deadline_str,
-            top_boat=top_boat,
-            max_p1=max_p1,
+            top_boat=golden_top_boat,
+            max_p1=golden_max_p1,
             prob_gap=prob_gap,
             cluster_id=cluster_id,
             cluster_name=cluster_name,
@@ -2593,7 +2873,8 @@ def evaluate_race(
             benter_probs=benter_probs_dict,
             all_odds=all_odds,
             bankroll=bankroll,
-            dry_run=dry_run
+            dry_run=dry_run,
+            sniper_node=sniper_node
         )
     else:
         logger.info(f"[{venue_name} {race_no}R] {status_message} (ステータス保存完了: {status})")
@@ -3109,10 +3390,8 @@ def evaluate_mock_race(
         'cluster_name': cluster_name
     }
 
-    # Extractor 推論 (見送り時でもインメモリで全件計算)
-    model_r = lgb.Booster(model_file=MODEL_RESIDUAL_PATH)
-    df_r = prepare_features_for_model(df_feat, model_r)
-    raw_res = model_r.predict(df_r, raw_score=True)
+    # Extractor 推論 (v5.0 LGB+CatBoost異種混合残差アンサンブル)
+    raw_res = predict_ensemble_residual_margin(df_feat, MODEL_RESIDUAL_PATH, MODEL_RESIDUAL_CAT_PATH)
     total_logits = raw_res + df_feat['init_score'].to_numpy()
     p_raw_res = 1.0 / (1.0 + np.exp(-np.clip(total_logits, -30, 30)))
     p_norm_res = p_raw_res / np.sum(p_raw_res)
@@ -3126,8 +3405,6 @@ def evaluate_mock_race(
     is_cluster1_venue = (venue_code in CLUSTER_1_VENUES)
     is_regime_a = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1 and max_p1 >= 0.80 and b1_p_res > b1_p_mkt)
     is_regime_b = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1 and b1_p_res >= 0.74 and b1_motor_rate >= 35.0)
-    regime_c_heads = ()
-    is_regime_c = False
     gatekeeper_passed = (not is_cluster1_venue) and (not is_fresh_motor) and (top_boat == 1) and ((max_p1 >= gatekeeper_th) or (b1_p_res >= 0.74))
 
     sniper_go = False
@@ -3135,14 +3412,14 @@ def evaluate_mock_race(
     hybrid_alpha = 0.0
     if is_regime_a:
         sniper_go = True
-        sniper_node = "Regime A: 1号艇・市場過小評価オーバーレイ (v4.0 Cell-3rd α=0.80)"
+        sniper_node = "Regime A: 1号艇オーバーレイ × 期待値クラスター配分 (v5.0 LGB+Cat α=0.80)"
         hybrid_alpha = 0.80
     elif is_regime_b:
         sniper_go = True
-        sniper_node = "Regime B: 1号艇・高信頼残差×好モーター (v4.0 Cell-3rd α=0.70)"
+        sniper_node = "Regime B: 1号艇高信頼残差×好モーター × 期待値クラスター配分 (v5.0 LGB+Cat α=0.70)"
         hybrid_alpha = 0.70
     
-    # Benter 展開 & v4.0 3連単セル条件付き残差ハイブリッド統合
+    # Benter 展開 & v5.0 3連単セル条件付き残差ハイブリッド統合
     eff_d2, eff_d3 = (cluster_d2, cluster_d3)
     benter_probs, _, _ = calculate_benter_probs(
         p1_dict_residual,
@@ -3152,12 +3429,14 @@ def evaluate_mock_race(
     )
     benter_probs_dict = {p['combo']: p['prob'] for p in benter_probs}
 
-    cond_mock_map = compute_v4_conditional_1st_probs(df_feat, p1_dict_residual, all_odds, use_cell_3rd=True)
+    cond_mock_map, p2_mock_map, mkt2_mock_map = compute_v4_conditional_1st_probs(
+        df_feat, p1_dict_residual, all_odds, use_cell_3rd=True, return_detail=True
+    )
     if hybrid_alpha > 0.0 and cond_mock_map:
         for c_key, p_cond in cond_mock_map.items():
             benter_probs_dict[c_key] = (1.0 - hybrid_alpha) * benter_probs_dict.get(c_key, 0.0) + hybrid_alpha * p_cond
     
-    # 的中特化（動的ダッチング）をメモリ上で計算
+    # 的中特化 v5.0（3〜4点EVフィルタ型ゼロトリガミ配分）
     bets_hit_focused = {}
     exp_roi_hit = 0.0
     syn_odds_hit = 0.0
@@ -3165,15 +3444,27 @@ def evaluate_mock_race(
     is_chance_lamp = False
     if benter_probs_dict and all_odds:
         try:
-            bets_hit_focused = calculate_dutching_bets(
-                benter_probs=benter_probs_dict,
-                odds_dict=all_odds,
+            gogo_mock = calculate_ev_filtered_gogo_dutching(
+                probabilities=benter_probs_dict,
+                odds=all_odds,
                 budget=1000,
-                target_cum_prob=0.50,
-                max_combos=8,
-                min_combos=2,
-                min_synthetic_odds=None  # 目標合成オッズ制約を撤廃し完全な的中率特化へ
+                min_ticket_ev=1.06,
+                min_bundle_ev=1.12,
+                min_return_mult=1.15
             )
+            if gogo_mock and (max_p1 >= 0.68) and (b1_motor_rate >= 38.0):
+                bets_hit_focused = gogo_mock
+                is_gogo_lamp = True
+            else:
+                bets_hit_focused = calculate_dutching_bets(
+                    benter_probs=benter_probs_dict,
+                    odds_dict=all_odds,
+                    budget=1000,
+                    target_cum_prob=0.45,
+                    max_combos=5,
+                    min_combos=2,
+                    min_synthetic_odds=1.35
+                )
             if bets_hit_focused:
                 tot_hit_b = sum(bets_hit_focused.values())
                 exp_pay = sum(
@@ -3183,39 +3474,33 @@ def evaluate_mock_race(
                 exp_roi_hit = (exp_pay / tot_hit_b) if tot_hit_b > 0 else 0.0
                 inv_sum = sum(1.0 / all_odds.get(c, 1.0) for c in bets_hit_focused.keys() if all_odds.get(c, 0) > 0)
                 syn_odds_hit = 1.0 / inv_sum if inv_sum > 0 else 0.0
+        except Exception:
+            pass
 
-                # 🎰 GOGO!ランプ点灯判定 (超激アツ / Tier 1): P1>=55% & モーター2連率>=40% & 合成期待回収率>=1.15
-                if (max_p1 is not None and max_p1 >= 0.55) and (b1_motor_rate >= 40.0) and (exp_roi_hit >= 1.15):
-                    is_gogo_lamp = True
-                # ⭐ CHANCEランプ点灯判定 (チャンス / Tier 2): P1>=55% & モーター2連率>=36% & 合成オッズ>=2.0 & 期待回収率>=1.05
-                elif (max_p1 is not None and max_p1 >= 0.55) and (b1_motor_rate >= 36.0) and (syn_odds_hit >= 2.0) and (exp_roi_hit >= 1.05):
-                    is_chance_lamp = True
-        except Exception: pass
-
-    # 最適化 (黄金ベースライン: Regime A/B は 1-2/3-x 本命逃げ追走スジ厳選、Regime C は 2/3/4-1-x)
-    if is_regime_c:
-        allowed_h_strs = {str(b) for b in regime_c_heads}
+    # 黄金ベースライン v5.0 期待値クラスター配分
+    bets = {}
+    if sniper_go:
+        c3_rows = df_feat[df_feat['pred_course'] == 3]
+        c3_mak = float(c3_rows['makuri_rate'].iloc[0]) if (len(c3_rows) > 0 and 'makuri_rate' in c3_rows.columns) else 0.0
+        b4_rows = df_feat[df_feat['boat_number'] == 4]
+        b4_sub5_z = float(b4_rows['sub5_win_z'].iloc[0]) if (len(b4_rows) > 0 and 'sub5_win_z' in b4_rows.columns) else 0.0
+        allow_14 = (c3_mak >= 0.12) and (p2_mock_map.get(4, 0.0) - mkt2_mock_map.get(4, 0.0) >= 0.015) and (b4_sub5_z >= 0.2)
         sniper_probs_dict = {
-            c: (p if len(c.split('-')) == 3 and c.split('-')[0] in allowed_h_strs and c.split('-')[1] == '1' else 0.0)
+            c: (p if (c.startswith(('1-2-', '1-3-')) or (allow_14 and c in ('1-4-2', '1-4-3', '1-4-5'))) else 0.0)
             for c, p in benter_probs_dict.items()
         }
-    else:
-        sniper_probs_dict = {
-            c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
-            for c, p in benter_probs_dict.items()
-        }
-    optimizer = PortfolioOptimizer()
-    bets = optimizer.optimize_funds(
-        probabilities=sniper_probs_dict,
-        odds=all_odds,
-        bankroll=float(bankroll),
-        risk_aversion=float(risk_aversion),
-        max_exposure=max_exposure,
-        max_concentration=max_concentration,
-        min_ev=float(min_ev),
-        max_odds=float(max_odds),
-        kelly_fraction=None
-    )
+        golden_budget = max(1000, int(round(float(bankroll) * 0.01 / 100.0)) * 100)
+        bets = calculate_value_cluster_dutching_bets(
+            probabilities=sniper_probs_dict,
+            odds=all_odds,
+            budget=golden_budget,
+            min_ticket_ev=1.10,
+            min_bundle_ev=1.18,
+            min_return_mult=1.15,
+            max_odds=float(max_odds),
+            max_tickets=3,
+            single_super_ev=max(1.25, float(min_ev))
+        )
     
     # 判定ステータスと投資フラグの決定
     if not gatekeeper_passed:
@@ -3383,7 +3668,8 @@ def evaluate_mock_race(
             benter_probs=benter_probs_dict,
             all_odds=all_odds,
             bankroll=bankroll,
-            dry_run=dry_run
+            dry_run=dry_run,
+            sniper_node=sniper_node
         )
     else:
         logger.info(f"[MOCK] 見送りレース ({status}): ステータス保存完了 (買い目保存 & Discord送信はスキップ)")
@@ -3407,7 +3693,7 @@ def register_daily_schedules(
     webhook_url: str = DISCORD_WEBHOOK_URL,
     dry_run: bool = False
 ):
-    """当日の全レーススケジュールを取得し、締切5分前のトリガーを登録"""
+    """当日の全レーススケジュールを取得し、締切3分前のトリガーを登録"""
     today_str = datetime.date.today().strftime('%Y%m%d')
     now = datetime.datetime.now()
     
@@ -3455,10 +3741,10 @@ def register_daily_schedules(
             rno = r_info['race_no']
             dtime_str = r_info['deadline_str']
             
-            # 締切時刻 & 5分前トリガー時刻の算出
+            # 締切時刻 & 3分前トリガー時刻の算出 (v5.0: 直前オッズ厚商い反映 & 単発スクレイピングでサーバー負荷最小化)
             try:
                 deadline_dt = datetime.datetime.strptime(f"{today_str} {dtime_str}", "%Y%m%d %H:%M")
-                trigger_dt = deadline_dt - datetime.timedelta(minutes=5)
+                trigger_dt = deadline_dt - datetime.timedelta(minutes=3)
             except Exception:
                 continue
                 

@@ -47,7 +47,19 @@ from probability_calibration import (
     load_benter_cluster_config
 )
 import importlib
-from portfolio_optimizer import PortfolioOptimizer, load_correlation_mask
+from portfolio_optimizer import (
+    PortfolioOptimizer,
+    load_correlation_mask,
+    calculate_value_cluster_dutching_bets,
+    calculate_ev_filtered_gogo_dutching
+)
+try:
+    from catboost import CatBoostClassifier, Pool as CatBoostPool
+    _HAS_CATBOOST = True
+except Exception:
+    CatBoostClassifier = None
+    CatBoostPool = None
+    _HAS_CATBOOST = False
 import db_manager
 try:
     importlib.reload(db_manager)
@@ -117,6 +129,10 @@ MODEL_HONMEI_PATH = 'model_honmei.txt'
 MODEL_RESIDUAL_PATH = 'model_residual.txt'
 MODEL_2ND_PATH = 'model_2nd.txt'
 MODEL_3RD_PATH = 'model_3rd.txt'
+MODEL_RESIDUAL_CAT_PATH = 'model_residual_cat.cbm'
+MODEL_2ND_CAT_PATH = 'model_2nd_cat.cbm'
+MODEL_3RD_CAT_PATH = 'model_3rd_cat.cbm'
+MODEL_2ND_ANY_PATH = 'model_2nd_any.txt'
 MODEL_ANA_PATH = 'model_ana.txt'
 DATA_DIR = 'app_data'
 HEADERS = {
@@ -1050,6 +1066,34 @@ def prepare_features_for_model(df_feat, model):
 
 
 
+def predict_ensemble_residual_margin(df_feat, lgb_path: str, cat_path: Optional[str] = None, cat_weight: float = 0.50) -> np.ndarray:
+    if not os.path.exists(lgb_path):
+        return np.zeros(len(df_feat), dtype=float)
+    model_l = lgb.Booster(model_file=lgb_path)
+    df_l = prepare_features_for_model(df_feat, model_l)
+    raw_l = np.asarray(model_l.predict(df_l, raw_score=True), dtype=float)
+    if (not _HAS_CATBOOST) or (not cat_path) or (not os.path.exists(cat_path)):
+        return raw_l
+    try:
+        model_c = CatBoostClassifier()
+        model_c.load_model(cat_path)
+        cb_feats = list(model_c.feature_names_)
+        cat_idx = set(model_c.get_cat_feature_indices())
+        df_cb = pd.DataFrame(index=df_l.index)
+        for idx_f, col in enumerate(cb_feats):
+            if idx_f in cat_idx:
+                df_cb[col] = df_l[col].astype(object).fillna('').astype(str) if col in df_l.columns else df_feat.get(col, '').astype(str)
+            else:
+                src_s = df_l[col] if col in df_l.columns else df_feat.get(col, 0.0)
+                df_cb[col] = pd.to_numeric(src_s, errors='coerce').fillna(0.0).astype(float)
+        pool = CatBoostPool(df_cb, cat_features=sorted(list(cat_idx)))
+        raw_c = np.asarray(model_c.predict(pool, prediction_type='RawFormulaVal'), dtype=float)
+        return (1.0 - cat_weight) * raw_l + cat_weight * raw_c
+    except Exception:
+        return raw_l
+
+
+
 def calculate_dutching_bets(
     benter_probs: Dict[str, float],
     odds_dict: Dict[str, float],
@@ -1931,7 +1975,7 @@ else:
     # プリセットモードごとの基本パラメーター設定
     if play_mode == "🏆 ガチ投資（黄金ベースライン）":
         mode_key = "honmei_quant"
-        mode_badge_html = '<span class="badge-win" style="background-color:#00E676; color:#000; font-size:1.0em; padding:5px 12px; font-weight:700;">🏆 ガチ投資モード（黄金ベースライン v4.0）</span>'
+        mode_badge_html = '<span class="badge-win" style="background-color:#00E676; color:#000; font-size:1.0em; padding:5px 12px; font-weight:700;">🏆 ガチ投資モード（黄金ベースライン v5.0 Edge）</span>'
         default_gk_th = 0.7438
         skip_cluster1 = True
         default_min_ev = 1.20
@@ -2222,10 +2266,8 @@ else:
         else:
             st.info(f"⚡ **【Gatekeeper 制限解除】** 信頼度スコア {max_p1:.2%}。{play_mode} に従い推論を実行します。")
             
-        # Extractor 推論 (Residual 1着 & 条件付き2・3着モデル)
-        model_r = lgb.Booster(model_file=MODEL_RESIDUAL_PATH)
-        df_r = prepare_features_for_model(df_feat, model_r)
-        raw_res = model_r.predict(df_r, raw_score=True)
+        # Extractor 推論 (v5.0 Edge: LGB 50% + CatBoost 50% 残差アンサンブル & 条件付き2・3着モデル)
+        raw_res = predict_ensemble_residual_margin(df_feat, MODEL_RESIDUAL_PATH, MODEL_RESIDUAL_CAT_PATH)
         total_logits = raw_res + df_feat['init_score'].to_numpy()
         p_raw_res = 1.0 / (1.0 + np.exp(-np.clip(total_logits, -30, 30)))
         p_norm_res = p_raw_res / np.sum(p_raw_res)
@@ -2287,10 +2329,10 @@ else:
         )
         benter_probs_dict = {p['combo']: p['prob'] for p in benter_probs}
 
+        p2_manual_map: Dict[int, float] = {}
+        mkt2_manual_map: Dict[int, float] = {}
         if hybrid_alpha > 0.0 and os.path.exists(MODEL_2ND_PATH) and os.path.exists(MODEL_3RD_PATH):
             try:
-                model_2nd = lgb.Booster(model_file=MODEL_2ND_PATH)
-                model_3rd = lgb.Booster(model_file=MODEL_3RD_PATH)
                 boats_arr = [int(b) for b in df_feat['boat_number'].to_numpy(dtype=int)]
                 syn_arr = df_feat['syn_win_rate'].to_numpy(dtype=float)
                 syn_by_b = {boats_arr[i]: float(syn_arr[i]) for i in range(len(boats_arr))}
@@ -2300,10 +2342,8 @@ else:
                         ps = ck.split('-')
                         if len(ps) == 3 and int(ps[1]) in mkt2_by_b:
                             mkt2_by_b[int(ps[1])] += 1.0 / float(ov)
-                df_2 = prepare_features_for_model(df_feat, model_2nd)
-                df_3 = prepare_features_for_model(df_feat, model_3rd)
-                raw_r2 = model_2nd.predict(df_2, raw_score=True)
-                raw_r3 = model_3rd.predict(df_3, raw_score=True)
+                raw_r2 = predict_ensemble_residual_margin(df_feat, MODEL_2ND_PATH, MODEL_2ND_CAT_PATH)
+                raw_r3 = predict_ensemble_residual_margin(df_feat, MODEL_3RD_PATH, MODEL_3RD_CAT_PATH)
                 r2_d = {boats_arr[i]: float(raw_r2[i]) for i in range(len(boats_arr))}
                 raw_r3_d = {boats_arr[i]: float(raw_r3[i]) for i in range(len(boats_arr))}
                 s2_mkt = sum(mkt2_by_b[b] for b in boats_arr if b != 1)
@@ -2312,6 +2352,7 @@ else:
                 for b2_i in boats_arr:
                     if b2_i == 1:
                         continue
+                    mkt2_manual_map[b2_i] = (mkt2_by_b[b2_i] / max(s2_mkt, 1e-9)) if s2_mkt > 0 else 0.20
                     pb2 = np.clip(mkt2_by_b[b2_i] / max(s2_mkt, 1e-9), 1e-4, 1.0 - 1e-4) if s2_mkt > 0 else (
                         np.clip(syn_by_b[b2_i] / max(s2_syn, 1e-9), 1e-4, 1.0 - 1e-4) if s2_syn > 0 else 0.20
                     )
@@ -2319,6 +2360,7 @@ else:
                 s_c2_b1 = sum(cond2_d.values())
                 for b2_i, v2 in cond2_d.items():
                     prob2_c = v2 / max(s_c2_b1, 1e-9)
+                    p2_manual_map[b2_i] = prob2_c
                     rem4 = [b for b in boats_arr if b != 1 and b != b2_i]
                     cell_inv = {b3_i: (1.0 / float(all_odds[f"1-{b2_i}-{b3_i}"]) if all_odds.get(f"1-{b2_i}-{b3_i}", 0) > 0 else 0.0) for b3_i in rem4}
                     s_cell = sum(cell_inv.values())
@@ -2338,33 +2380,54 @@ else:
             except Exception:
                 pass
 
-        # 買い目選出 & 資金配分
+        # 買い目選出 & 資金配分 (v5.0 Edge: ガチ投資は期待値クラスター配分、的中特化は3-4点EVゼロトリガミ優先)
         if mode_key == "hit_focused":
-            # 的中特化モード: 動的ダッチング & トリガミ回避
-            bets = calculate_dutching_bets(
+            gogo_m = calculate_ev_filtered_gogo_dutching(
+                probabilities=benter_probs_dict,
+                odds=all_odds,
+                budget=int(hit_budget),
+                min_ticket_ev=1.05,
+                min_bundle_ev=1.10,
+                min_return_mult=1.15
+            )
+            bets = gogo_m if gogo_m else calculate_dutching_bets(
                 benter_probs=benter_probs_dict,
                 odds_dict=all_odds,
                 budget=int(hit_budget),
-                target_cum_prob=0.50,
-                max_combos=8,
+                target_cum_prob=0.45,
+                max_combos=5,
                 min_combos=2
             )
+        elif mode_key == "honmei_quant" and ("ケリー" not in strategy_choice):
+            c3_rows = df_feat[df_feat['pred_course'] == 3]
+            c3_mak = float(c3_rows['makuri_rate'].iloc[0]) if (len(c3_rows) > 0 and 'makuri_rate' in c3_rows.columns) else 0.0
+            b4_rows = df_feat[df_feat['boat_number'] == 4]
+            b4_sub5_z = float(b4_rows['sub5_win_z'].iloc[0]) if (len(b4_rows) > 0 and 'sub5_win_z' in b4_rows.columns) else 0.0
+            allow_14 = (c3_mak >= 0.12) and (p2_manual_map.get(4, 0.0) - mkt2_manual_map.get(4, 0.0) >= 0.015) and (b4_sub5_z >= 0.2)
+            target_probs_dict = {
+                c: (p if (c.startswith(('1-2-', '1-3-')) or (allow_14 and c in ('1-4-2', '1-4-3', '1-4-5'))) else 0.0)
+                for c, p in benter_probs_dict.items()
+            }
+            golden_budget = max(1000, int(round(float(bankroll) * 0.01 / 100.0)) * 100)
+            bets = calculate_value_cluster_dutching_bets(
+                probabilities=target_probs_dict,
+                odds=all_odds,
+                budget=golden_budget,
+                min_ticket_ev=1.10,
+                min_bundle_ev=1.18,
+                min_return_mult=1.15,
+                max_odds=float(max_odds),
+                max_tickets=3,
+                single_super_ev=max(1.25, float(min_ev))
+            )
         else:
-            # ガチ投資 & エンタメモード: ポートフォリオ最適化 (SLSQP / Markowitz)
             optimizer = PortfolioOptimizer()
             kelly_param = 0.25 if "ケリー" in strategy_choice else None
             if mode_key == "honmei_quant":
-                if is_regime_c:
-                    allowed_h_strs = {str(b) for b in regime_c_heads}
-                    target_probs_dict = {
-                        c: (p if len(c.split('-')) == 3 and c.split('-')[0] in allowed_h_strs and c.split('-')[1] == '1' else 0.0)
-                        for c, p in benter_probs_dict.items()
-                    }
-                else:
-                    target_probs_dict = {
-                        c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
-                        for c, p in benter_probs_dict.items()
-                    }
+                target_probs_dict = {
+                    c: (p if len(c.split('-')) == 3 and c.split('-')[0] == '1' and c.split('-')[1] in ('2', '3') else 0.0)
+                    for c, p in benter_probs_dict.items()
+                }
             else:
                 target_probs_dict = benter_probs_dict
             

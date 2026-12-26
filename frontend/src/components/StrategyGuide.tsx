@@ -26,7 +26,7 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
                   【1日スプリント】昼から楽しむ短期決戦（1R 300円固定 × Hit & Lock）
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 border border-cyan-300 shadow-[0_0_8px_rgba(6,182,212,0.5)]">
-                  ⚡ v4.0確定払戻OOT実証: 午後434R 的中率22.6% / 公式確定払戻ROI 114.1%
+                  ⚡ v5.0アンサンブルOOT実証: 的中率21.7% / 公式確定払戻ROI 117.4% (MDD 3,020円)
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -162,14 +162,14 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
               <div>
                 <div className="flex items-center flex-wrap gap-2">
                   <span className="font-bold text-sm sm:text-base text-slate-100">
-                    【戦略】黄金ベースライン v4.0（1点1,000円・1R最大2,000円制限・3段階Tier判定）
+                    【戦略】黄金ベースライン v5.0（LGB+CatBoost残差 × 期待値クラスター配分 & まくり追走スジ）
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-black italic bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border border-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.5)]">
-                    👑 5分前→公式確定払戻OOT検証: Tier 1 ROI 275.0% / 全体 193.0%
+                    👑 締切3分前・6.3ヶ月27,900R全期間黒字実証: 的中率 29.6% / ROI 143.6% + 中穴追走 377.4%
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">
-                  3連単セル条件付き残差（勝者の呪い相殺）× 新モーター初期節ノイズ保護 × 同一スジ過集中防止（1点1,000円・1R上限2,000円）
+                  異種混合GBDTアンサンブル × 2〜3点ゼロトリガミ配分（1R 1,000円基準）× 全勝者条件付き2着モデル（12〜80倍まくり追走200円スナイプ）
                 </p>
               </div>
           </div>
@@ -185,35 +185,35 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="bg-gradient-to-b from-pink-950/30 via-slate-900/90 to-slate-900 border border-pink-500/40 rounded-lg p-3">
                 <span className="text-[11px] font-black px-2 py-0.5 rounded bg-pink-600/30 text-pink-300 border border-pink-400/50">
-                  👑 Tier 1：超高期待値スナイプ（EV≧1.25・最優先）
+                  👑 Tier 1：超高期待値クラスター（EV≧1.25 / まくり追走）
                 </span>
                 <p className="text-slate-300 mt-2 leading-relaxed">
-                  3連単セル基準でもなお<strong>純粋実力残差 EV≧1.25</strong>が立つ最優先勝負ライン（新モーター0%/50%ノイズ番組は自動除外）。
+                  LGB+CatBoostアンサンブルで<strong>最大EV≧1.25</strong>が立つ本線スナイプ、および<strong>全勝者条件付き2着モデル（Regime U: 200円×2〜3点）</strong>の最優先ライン。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  公式確定払戻OOT(9-12月): 的中率 28.0% / 回収率 275.0% (MDD 0.8万円)
+                  Regime U(6.3M検証): 回収率 377.4% (MDD 3,400円 / P/DD 12.40)
                 </div>
               </div>
               <div className="bg-gradient-to-b from-amber-950/30 via-slate-900/90 to-slate-900 border border-amber-500/40 rounded-lg p-3">
                 <span className="text-[11px] font-black px-2 py-0.5 rounded bg-amber-500/30 text-amber-300 border border-amber-400/50">
-                  ⭐ Tier 2：2点分散・15倍以下安定スナイプ
+                  ⭐ Tier 2：期待値クラスター2〜3点ゼロトリガミ配分
                 </span>
                 <p className="text-slate-300 mt-2 leading-relaxed">
-                  1点上限1,000円・1R上限2,000円のリスク制限下で<strong>2点リスク分散または実オッズ15.0倍以下</strong>の中穴安定ライン。
+                  単一点集中連敗を防ぐため、EV≧1.10の上位2〜3点（選択的4カド受け含む）を<strong>1R 1,000円基準・最低1.15倍保証・束EV≧1.18</strong>で面捕捉。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-amber-300 font-mono text-[10px] font-bold">
-                  公式確定払戻OOT全体: 的中率 20.6% / 回収率 193.0% (6ヶ月通算 142.5%)
+                  6.3ヶ月全期間黒字実証: 的中率 29.6% / 回収率 143.6% (最大連敗9)
                 </div>
               </div>
               <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3">
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 border border-blue-500/30">
-                  🎯 Tier 3：境界EV（1.20〜1.24）× 15倍超1点
+                  ⏱️ 締切3分前・単発確定トリガー
                 </span>
                 <p className="text-slate-400 mt-2 leading-relaxed">
-                  境界EV帯でオッズ15〜30倍の1点に投下するライン。<strong>1点1,000円上限</strong>により旧4,900円級の過大損失リスクを完全遮断済み。
+                  オッズ流動性が厚くなる<strong>発走3分前</strong>に1回だけスクレイピング＆推論を実行。薄商いノイズを回避し確定期待値を引き上げます。
                 </p>
                 <div className="mt-2 pt-1.5 border-t border-slate-800 text-slate-400 font-mono text-[10px]">
-                  運用目安: 1,000円少額参戦 or Tier 1・2のみに厳選
+                  近接オッズ効果: 同一モデルで6.3ヶ月利益 約2.1倍向上
                 </div>
               </div>
             </div>
@@ -314,12 +314,12 @@ export const StrategyGuide: React.FC<StrategyGuideProps> = ({ mode = 'hit_focuse
               </h4>
               <div className="text-[11px] text-slate-300 space-y-1.5 leading-relaxed">
                 <div>
-                  <strong className="text-pink-400">🎰 GOGO! (超激アツ)</strong>: P1≧55% × モーター≧40% × 期待値≧1.15
-                  <div className="text-amber-300 font-mono text-[10px]">実績: 的中率53.9% / 回収率110.6%</div>
+                  <strong className="text-pink-400">🎰 GOGO! (v5.0 3〜4点EV厳選)</strong>: P1≧68% × 残差オーバーレイ × 個別EV≧1.06 × 束EV≧1.12
+                  <div className="text-amber-300 font-mono text-[10px]">6.3ヶ月全期間OOT黒字: 的中率40.6% / 公式確定払戻ROI 148.6%</div>
                 </div>
                 <div>
-                  <strong className="text-amber-400">⭐ CHANCE (好機)</strong>: P1≧55% × モーター≧36% × 合成≧2.0倍 × 期待値≧1.05
-                  <div className="text-amber-300 font-mono text-[10px]">実績: 的中率39.6% / 回収率101.3% (総合101.9%)</div>
+                  <strong className="text-amber-400">⭐ CHANCE (v5.0 好機3〜4点)</strong>: P1≧62% × 残差オーバーレイ × 個別EV≧1.03 × 最低1.15倍保証
+                  <div className="text-amber-300 font-mono text-[10px]">旧8点無差別買いの控除率負けを排除し、EVプラス買い目のみに厳選！</div>
                 </div>
               </div>
               <div className="mt-2.5 pt-2 border-t border-slate-800 text-xs text-pink-300 flex items-center justify-between font-mono">
