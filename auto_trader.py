@@ -301,9 +301,17 @@ class BoatRaceScraper:
                                 'is_cancelled': False
                             }
             
-            # レース全体の中止・不成立検出
+            # レース全体の中止・不成立検出（前日以前で結果データが存在しない中止レースも自動クローズ）
             page_text = soup.get_text()
-            if 'レース中止' in page_text or '中止順延' in page_text or '不成立' in page_text:
+            today_ymd = datetime.date.today().strftime('%Y%m%d')
+            clean_ymd = str(date_str).replace('-', '')
+            if (
+                'レース中止' in page_text
+                or '中止順延' in page_text
+                or '以降は中止' in page_text
+                or '不成立' in page_text
+                or ('データがありません' in page_text and len(clean_ymd) == 8 and clean_ymd < today_ymd)
+            ):
                 return {
                     'combo': '不成立',
                     'payout_per_100': 100,
@@ -2901,10 +2909,27 @@ def settle_race_results(
         except Exception:
             pass
             
-    unresolved_main = db_manager.get_unresolved_predictions(date_str=target_date, source=source) if hasattr(db_manager, 'get_unresolved_predictions') else []
-    unresolved_hit = db_manager.get_unresolved_hit_focused_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_hit_focused_predictions') else []
-    unresolved_manshu = db_manager.get_unresolved_manshu_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_manshu_predictions') else []
-    unresolved_sprint = db_manager.get_unresolved_sprint_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_sprint_predictions') else []
+    raw_main = db_manager.get_unresolved_predictions(date_str=target_date, source=source) if hasattr(db_manager, 'get_unresolved_predictions') else []
+    raw_hit = db_manager.get_unresolved_hit_focused_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_hit_focused_predictions') else []
+    raw_manshu = db_manager.get_unresolved_manshu_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_manshu_predictions') else []
+    raw_sprint = db_manager.get_unresolved_sprint_predictions(date_str=target_date) if hasattr(db_manager, 'get_unresolved_sprint_predictions') else []
+
+    # 万一 DB に _MOCK / _TEST レコードが未解決で残っていた場合は自動クリーンアップして精算ループから除外
+    if any(
+        ("_MOCK" in str(r.get('race_id', '')) or "_TEST" in str(r.get('race_id', '')))
+        for lst in (raw_main, raw_hit, raw_manshu, raw_sprint)
+        for r in lst
+    ):
+        if hasattr(db_manager, 'clean_mock_data'):
+            try:
+                db_manager.clean_mock_data()
+            except Exception:
+                pass
+
+    unresolved_main = [r for r in raw_main if "_MOCK" not in str(r.get('race_id', '')) and "_TEST" not in str(r.get('race_id', ''))]
+    unresolved_hit = [r for r in raw_hit if "_MOCK" not in str(r.get('race_id', '')) and "_TEST" not in str(r.get('race_id', ''))]
+    unresolved_manshu = [r for r in raw_manshu if "_MOCK" not in str(r.get('race_id', '')) and "_TEST" not in str(r.get('race_id', ''))]
+    unresolved_sprint = [r for r in raw_sprint if "_MOCK" not in str(r.get('race_id', '')) and "_TEST" not in str(r.get('race_id', ''))]
     
     if not unresolved_main and not unresolved_hit and not unresolved_manshu and not unresolved_sprint:
         return []
@@ -3673,6 +3698,17 @@ def evaluate_mock_race(
         )
     else:
         logger.info(f"[MOCK] 見送りレース ({status}): ステータス保存完了 (買い目保存 & Discord送信はスキップ)")
+
+    # MOCKレコードが未確定精算キュー (settle_race_results) に残り続けないよう即時クローズ / dry_run時は自動削除
+    try:
+        if dry_run and hasattr(db_manager, 'clean_mock_data'):
+            db_manager.clean_mock_data()
+        else:
+            db_manager.update_race_result(race_id, "MOCK", 0, 0, "no_bet")
+            db_manager.update_hit_focused_result(race_id, "MOCK", 0, 0, "no_bet")
+            db_manager.update_manshu_result(race_id, "MOCK", 0, 0, "no_bet")
+    except Exception:
+        pass
         
     return {
         'status': status,

@@ -1923,6 +1923,9 @@ def get_unresolved_hit_focused_predictions(
             conditions.append("(is_resolved IS NULL OR is_resolved = FALSE)")
         else:
             conditions.append("(is_resolved IS NULL OR is_resolved = 0)")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        params.extend(["%_MOCK%", "%_TEST%"])
             
         if date_str:
             clean_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}" if (len(date_str) == 8 and date_str.isdigit()) else date_str
@@ -1987,6 +1990,9 @@ def get_unresolved_manshu_predictions(
             conditions.append("(is_resolved IS NULL OR is_resolved = FALSE)")
         else:
             conditions.append("(is_resolved IS NULL OR is_resolved = 0)")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        params.extend(["%_MOCK%", "%_TEST%"])
 
         if date_str:
             clean_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}" if (len(date_str) == 8 and date_str.isdigit()) else date_str
@@ -2051,6 +2057,9 @@ def get_unresolved_sprint_predictions(
             conditions.append("(is_resolved IS NULL OR is_resolved = FALSE)")
         else:
             conditions.append("(is_resolved IS NULL OR is_resolved = 0)")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        params.extend(["%_MOCK%", "%_TEST%"])
 
         if date_str:
             clean_date = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}" if (len(date_str) == 8 and date_str.isdigit()) else date_str
@@ -2087,6 +2096,9 @@ def get_unresolved_predictions(
             conditions.append("(is_resolved IS NULL OR is_resolved = FALSE)")
         else:
             conditions.append("(is_resolved IS NULL OR is_resolved = 0)")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        conditions.append(f"race_id NOT LIKE {ph}")
+        params.extend(["%_MOCK%", "%_TEST%"])
             
         if date_str:
             conditions.append(f"race_date = {ph}")
